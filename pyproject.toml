@@ -10,6 +10,16 @@ dependencies = ["anthropic==2.14.0", "gradio==6.32.0"]
 [project.optional-dependencies]
 dev = ["pytest==9.2.0", "ruff==0.17.6"]
 
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["quote_agent"]  # evals/ and app.py run from the repository root
+
+[tool.setuptools.package-data]
+quote_agent = ["prompt.md"]
+
 [tool.ruff]
 line-length = 120
 target-version = "py312"
