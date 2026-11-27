@@ -1,0 +1,21 @@
+[project]
+name = "guarded-quote-agent"
+version = "0.1.0"
+description = "A Claude agent that scopes and quotes website change requests, with pricing, identity and confirmation enforced in code, plus an eval suite."
+requires-python = ">=3.12"
+license = { text = "MIT" }
+authors = [{ name = "Mateus Schoffen" }]
+dependencies = ["anthropic==2.14.0", "gradio==6.32.0"]
+
+[project.optional-dependencies]
+dev = ["pytest==9.2.0", "ruff==0.17.6"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
