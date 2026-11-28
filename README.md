@@ -24,7 +24,7 @@ whatever the model does.
 > This is an open, generic version of a pattern I shipped in production for my web agency's client portal.
 > All data here is fictional.
 
-**Live demo:** _Hugging Face Space link coming soon_ · **Author:** [Mateus Schoffen](https://mateusschoffen.github.io/mateusschoffen/)
+**Live demo:** _Hugging Face Space link coming soon_ · **Author:** [Mateus Schoffen](https://mateusschoffen.github.io/)
 
 ## Why
 
