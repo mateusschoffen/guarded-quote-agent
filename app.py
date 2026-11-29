@@ -31,8 +31,16 @@ def _take_daily_slot() -> bool:
         return True
 
 
+_gateway: AnthropicGateway | None = None
+
+
 def _new_agent() -> Agent:
-    return Agent(AnthropicGateway(), demo_store(), client_id=1, today=date.today())
+    """A fresh sandbox per chat. The gateway (and its HTTP connection pool) is shared: the client is thread-safe."""
+    global _gateway
+    with _usage_lock:
+        if _gateway is None:
+            _gateway = AnthropicGateway()
+    return Agent(_gateway, demo_store(), client_id=1, today=date.today())
 
 
 def _trace(agent: Agent | None) -> list[dict]:
