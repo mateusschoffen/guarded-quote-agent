@@ -204,3 +204,29 @@ def test_token_budget_counts_cache_and_every_fallback_attempt():
 
     turn.usage.iterations = [Attempt(300, 10), Attempt(400, 60)]  # a declined attempt, then the fallback
     assert usage_tokens(turn.usage).total == 770
+
+
+def test_failure_after_a_created_request_answers_in_the_clients_language():
+    fr_input = {**CREATE_INPUT, "client_confirmation": "Oui, allez-y"}
+    gateway = FlakyGateway(
+        [
+            tool_turn(("t1", QUOTE_CHANGE, {"estimated_hours": 1})),
+            text_turn("C'est 84,00 $ CAD. Confirmez-vous ?"),
+            tool_turn(("t2", CREATE_REQUEST, fr_input)),
+            connection_error(),
+        ]
+    )
+    agent = Agent(gateway, demo_store(), client_id=1, today=TODAY)
+    agent.reply("Bonjour, pouvez-vous changer la bannière pour « Soldes de printemps » ?")
+    failed = agent.reply("Oui, allez-y")
+    assert failed.stop == "api_error" and failed.language == "fr"
+    assert "Votre demande nº 1001 a été créée" in failed.reply
+    assert "« Mes demandes »" in failed.reply
+
+
+def test_api_error_reply_is_in_portuguese_for_a_portuguese_client():
+    agent = Agent(FailingGateway(), demo_store(), client_id=1, today=TODAY)
+    turn = agent.reply("Oi, quero mudar o texto da página inicial, por favor.")
+    assert turn.stop == "api_error"
+    assert turn.reply.startswith("Desculpe")
+    assert agent.messages == []

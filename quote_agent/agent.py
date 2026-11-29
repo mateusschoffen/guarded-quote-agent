@@ -13,6 +13,7 @@ from typing import Any
 import anthropic
 
 from .gateway import ModelGateway, usage_tokens
+from .language import detect_language, message
 from .store import Store
 from .tools import CREATE_REQUEST, TOOLS, Session, ToolRunner
 
@@ -20,7 +21,7 @@ log = logging.getLogger(__name__)
 
 SYSTEM_PROMPT = (Path(__file__).parent / "prompt.md").read_text(encoding="utf-8").strip()
 
-FALLBACK_REPLY = "Sorry, I couldn't process that right now. Please try again, or reply to the studio's last email."
+FALLBACK_REPLY = message("fallback", "en")
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,7 @@ class Turn:
     reply: str
     tool_events: list[ToolEvent] = field(default_factory=list)
     stop: str = "end_turn"
+    language: str = "en"  # the client's language, for the replies the code writes itself
 
 
 class Agent:
@@ -70,23 +72,21 @@ class Agent:
 
     def reply(self, user_text: str) -> Turn:
         text = user_text.strip()
-        turn = Turn(user=text, reply="")
+        lang = detect_language([*self.session.user_messages, text])
+        turn = Turn(user=text, reply="", language=lang)
         self.turns.append(turn)
 
         if not text:
-            turn.reply, turn.stop = "Could you tell me what you would like to change on your website?", "empty_input"
+            turn.reply, turn.stop = message("empty", lang), "empty_input"
             return turn
         if len(text) > self.limits.max_input_chars:
-            turn.reply = (
-                f"That message is a bit long. Could you summarise it in under {self.limits.max_input_chars} characters?"
-            )
-            turn.stop = "input_too_long"
+            turn.reply, turn.stop = message("too_long", lang, limit=self.limits.max_input_chars), "input_too_long"
             return turn
         if len(self.session.user_messages) >= self.limits.max_user_messages:
-            turn.reply, turn.stop = "This chat has reached its message limit. Please start a new chat.", "session_limit"
+            turn.reply, turn.stop = message("session_limit", lang), "session_limit"
             return turn
         if self.tokens_used >= self.limits.max_session_tokens:
-            turn.reply, turn.stop = "This chat has reached its usage limit. Please start a new chat.", "token_limit"
+            turn.reply, turn.stop = message("token_limit", lang), "token_limit"
             return turn
 
         checkpoint = _Checkpoint(
@@ -142,7 +142,7 @@ class Agent:
                 continue
 
             reply = "".join(b.text for b in response.content if b.type == "text").strip()
-            turn.reply = reply or FALLBACK_REPLY
+            turn.reply = reply or message("fallback", turn.language)
             turn.stop = response.stop_reason or "end_turn"
             return turn
 
@@ -159,9 +159,12 @@ class Agent:
         created = [e for e in turn.tool_events if e.name == CREATE_REQUEST and not e.is_error]
         if created:
             out = created[-1].output
-            turn.reply = (
-                f"Your request #{out['request_number']} was created: {out['price']}, estimated delivery "
-                f'{out["estimated_delivery"]}. You can follow it under "My requests".'
+            turn.reply = message(
+                "created",
+                turn.language,
+                number=out["request_number"],
+                price=out["price"],
+                delivery=out["estimated_delivery"],
             )
             # Close the exchange so the history still alternates and ends with the assistant.
             if self.messages[-1]["role"] == "user":
@@ -171,7 +174,7 @@ class Agent:
         del self.messages[checkpoint.messages :]
         del self.session.user_messages[checkpoint.user_messages :]
         self.session.quoted_at = checkpoint.quoted_at
-        turn.reply = FALLBACK_REPLY
+        turn.reply = message("fallback", turn.language)
         return turn
 
 
