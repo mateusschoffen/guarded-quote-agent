@@ -1,23 +1,35 @@
 name: Sync to Hugging Face Space
 
-# Pushes main to the Space after CI-relevant changes. Needs a repository secret HF_TOKEN (write access)
-# and a repository variable HF_SPACE (e.g. "mateusschoffen/guarded-quote-agent"). Skips itself until both exist.
+# Pushes main to the Space, but only after CI passed on that commit, so a broken build never goes live.
+# Needs a repository secret HF_TOKEN (write access) and a repository variable HF_SPACE
+# (e.g. "mateusschoffen/guarded-quote-agent"). Skips itself until both exist.
 
 on:
-  push:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: sync-space
+  cancel-in-progress: false
+
 jobs:
   sync:
     runs-on: ubuntu-latest
-    if: ${{ vars.HF_SPACE != '' }}
+    timeout-minutes: 10
+    if: >-
+      vars.HF_SPACE != '' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
           lfs: true
       - name: Push to the Space
