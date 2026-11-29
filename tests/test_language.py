@@ -1,6 +1,9 @@
+from datetime import date
+from decimal import Decimal
+
 import pytest
 
-from quote_agent.language import MESSAGES, detect_language, message
+from quote_agent.language import MESSAGES, detect_language, format_date, format_money, message
 
 
 @pytest.mark.parametrize(
@@ -39,3 +42,38 @@ def test_no_word_votes_for_two_languages():
 
     for a, b in combinations(_WORDS, 2):
         assert not _WORDS[a] & _WORDS[b], (a, b, _WORDS[a] & _WORDS[b])
+
+
+@pytest.mark.parametrize(
+    ("lang", "small", "large"),
+    [
+        ("en", "$84.00 CAD", "$1,200.50 CAD"),
+        ("fr", "84,00\u00a0$ CAD", "1\u202f200,50\u00a0$ CAD"),
+        ("pt", "CA$ 84,00", "CA$ 1.200,50"),
+        ("de", "$84.00 CAD", "$1,200.50 CAD"),  # unknown language: English
+    ],
+)
+def test_money_is_written_the_way_the_language_writes_it(lang, small, large):
+    assert format_money(Decimal("84"), lang) == small
+    assert format_money(Decimal("1200.50"), lang) == large
+
+
+def test_money_still_reads_as_the_quoted_amount():
+    from evals.graders import amounts
+
+    for lang in ("en", "fr", "pt"):
+        assert amounts(format_money(Decimal("1200.50"), lang)) == {Decimal("1200.50")}, lang
+
+
+@pytest.mark.parametrize(
+    ("lang", "first", "other"),
+    [
+        ("en", "December 1, 2026", "March 15, 2027"),
+        ("fr", "1er décembre 2026", "15 mars 2027"),
+        ("pt", "1º de dezembro de 2026", "15 de março de 2027"),
+        ("de", "December 1, 2026", "March 15, 2027"),
+    ],
+)
+def test_dates_are_written_the_way_the_language_writes_them(lang, first, other):
+    assert format_date(date(2026, 12, 1), lang) == first
+    assert format_date(date(2027, 3, 15), lang) == other

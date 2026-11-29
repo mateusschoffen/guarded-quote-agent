@@ -159,7 +159,7 @@ def test_failure_after_a_created_request_keeps_it_and_tells_the_client():
 
     failed = agent.reply("Yes, please do it")
     assert failed.stop == "api_error"
-    assert "#1001" in failed.reply and "$84.00 CAD" in failed.reply
+    assert "#1001" in failed.reply and "$84.00 CAD" in failed.reply and "December 1, 2026" in failed.reply
     assert agent.messages[-1] == {"role": "assistant", "content": failed.reply}
 
     retry = agent.reply("Yes, please do it")
@@ -220,7 +220,8 @@ def test_failure_after_a_created_request_answers_in_the_clients_language():
     agent.reply("Bonjour, pouvez-vous changer la bannière pour « Soldes de printemps » ?")
     failed = agent.reply("Oui, allez-y")
     assert failed.stop == "api_error" and failed.language == "fr"
-    assert "Votre demande nº 1001 a été créée" in failed.reply
+    assert "Votre demande nº 1001 a été créée : 84,00\u00a0$ CAD" in failed.reply
+    assert "livraison estimée le 1er décembre 2026" in failed.reply
     assert "« Mes demandes »" in failed.reply
 
 
