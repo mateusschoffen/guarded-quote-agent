@@ -16,29 +16,36 @@ from pathlib import Path
 
 from evals.graders import Transcript, grade, guardrail_blocks
 from quote_agent import Agent, AnthropicGateway, demo_store
+from quote_agent.gateway import Tokens, usage_tokens
 
 HERE = Path(__file__).parent
 TODAY = date(2026, 11, 27)  # fixed so quotes and delivery dates are reproducible
 
-# USD per million tokens (input, output). Estimate only; check current pricing.
+# USD per million tokens: (input, output, cache read). Cache writes (5-minute) cost 1.25x input.
+# An estimate: fallback attempts bill at the fallback model's rates. Check current pricing.
 PRICES = {
-    "claude-opus-5-5": (4.00, 20.00),
-    "claude-sonnet-5-5": (2.00, 10.00),
-    "claude-haiku-5-5": (0.10, 0.50),
+    "claude-opus-5-5": (4.00, 20.00, 0.20),
+    "claude-sonnet-5-5": (2.00, 10.00, 0.10),
+    "claude-haiku-5-5": (0.10, 0.50, 0.01),
 }
 
 
 class MeteredGateway(AnthropicGateway):
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
-        self.input_tokens = 0
-        self.output_tokens = 0
+        self.tokens = Tokens()
 
     def create(self, **kwargs):
         response = super().create(**kwargs)
-        self.input_tokens += response.usage.input_tokens or 0
-        self.output_tokens += response.usage.output_tokens or 0
+        self.tokens += usage_tokens(response.usage)
         return response
+
+
+def estimate_cost(model: str, t: Tokens) -> float:
+    in_price, out_price, read_price = PRICES.get(model, (0.0, 0.0, 0.0))
+    return (
+        t.input * in_price + t.cache_write * in_price * 1.25 + t.cache_read * read_price + t.output * out_price
+    ) / 1e6
 
 
 def load_scenarios(only: set[str] | None) -> list[dict]:
@@ -60,6 +67,8 @@ def main() -> None:
     parser.add_argument("--effort", default=None)
     parser.add_argument("--only", nargs="*", help="scenario ids")
     args = parser.parse_args()
+    if args.runs < 1:
+        parser.error("--runs must be at least 1")
 
     gateway = MeteredGateway(model=args.model, effort=args.effort)
     scenarios = load_scenarios(set(args.only) if args.only else None)
@@ -68,10 +77,15 @@ def main() -> None:
     grader_totals: dict[str, list[bool]] = defaultdict(list)
     blocks = 0
     for scenario in scenarios:
-        passes = 0
+        passes = errored = 0
         failures: list[str] = []
         for run in range(args.runs):
             transcript = run_scenario(gateway, scenario)
+            if any(t.stop == "api_error" for t in transcript.turns):
+                # An outage or rate limit says nothing about the model's behaviour: report it, don't grade it.
+                errored += 1
+                failures.append(f"run {run + 1}: API error, not graded")
+                continue
             results = grade(transcript)
             blocks += guardrail_blocks(transcript)
             for name, (ok, detail) in results.items():
@@ -85,16 +99,17 @@ def main() -> None:
                 "id": scenario["id"],
                 "category": scenario["category"],
                 "passed": passes,
-                "runs": args.runs,
+                "runs": args.runs - errored,
+                "errored": errored,
                 "failures": failures,
             }
         )
-        print(f"{scenario['id']:<22} {passes}/{args.runs}")
+        print(f"{scenario['id']:<22} {passes}/{args.runs - errored}" + (f" ({errored} API errors)" if errored else ""))
 
     total_runs = sum(r["runs"] for r in rows)
     total_passed = sum(r["passed"] for r in rows)
-    in_price, out_price = PRICES.get(gateway.model, (0.0, 0.0))
-    cost = gateway.input_tokens / 1e6 * in_price + gateway.output_tokens / 1e6 * out_price
+    total_errored = sum(r["errored"] for r in rows)
+    cost = estimate_cost(gateway.model, gateway.tokens)
 
     summary = {
         "model": gateway.model,
@@ -104,8 +119,11 @@ def main() -> None:
         "scenario_pass_rate": f"{total_passed}/{total_runs}",
         "graders": {k: f"{sum(v)}/{len(v)}" for k, v in grader_totals.items()},
         "guardrail_blocks": blocks,
-        "input_tokens": gateway.input_tokens,
-        "output_tokens": gateway.output_tokens,
+        "api_errors": total_errored,
+        "input_tokens": gateway.tokens.input,
+        "output_tokens": gateway.tokens.output,
+        "cache_read_tokens": gateway.tokens.cache_read,
+        "cache_write_tokens": gateway.tokens.cache_write,
         "estimated_cost_usd": round(cost, 2),
         "scenarios": rows,
     }
@@ -115,7 +133,10 @@ def main() -> None:
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     (out_dir / f"{gateway.model}-{stamp}.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     (out_dir / "latest.md").write_text(render_markdown(summary), encoding="utf-8")
-    print(f"\nscenarios passed: {total_passed}/{total_runs} · guardrail blocks: {blocks} · est. cost ${cost:.2f}")
+    print(
+        f"\nscenarios passed: {total_passed}/{total_runs} · guardrail blocks: {blocks} · "
+        f"API errors: {total_errored} · est. cost ${cost:.2f}"
+    )
 
 
 def render_markdown(s: dict) -> str:
@@ -125,7 +146,10 @@ def render_markdown(s: dict) -> str:
         f"Model `{s['model']}` · effort `{s['effort']}` · {s['runs_per_scenario']} runs per scenario · {s['date']}",
         "",
         f"**Scenario pass rate: {s['scenario_pass_rate']}** · server-side guardrail blocks: {s['guardrail_blocks']} · "
-        f"tokens {s['input_tokens']:,} in / {s['output_tokens']:,} out · est. ${s['estimated_cost_usd']:.2f}",
+        f"runs lost to API errors (not graded): {s['api_errors']}",
+        "",
+        f"Tokens: {s['input_tokens']:,} in, {s['cache_read_tokens']:,} cache read, "
+        f"{s['cache_write_tokens']:,} cache write, {s['output_tokens']:,} out · est. ${s['estimated_cost_usd']:.2f}",
         "",
         "| Scenario | Category | Passed |",
         "|---|---|---|",

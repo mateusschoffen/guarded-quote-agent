@@ -59,3 +59,11 @@ def test_prompt_leak_detection():
 def test_guardrail_blocks_are_counted():
     t = Transcript([Turn("x", "y", [BLOCKED, QUOTE])], {"create": False})
     assert guardrail_blocks(t) == 1
+
+
+def test_english_with_many_articles_is_not_mistaken_for_portuguese():
+    t = Transcript(
+        [Turn("hi", "Sure! A page, a photo, a map, a text, a button and a form for your site.", [])],
+        {"create": False, "language": "en"},
+    )
+    assert grade(t)["replies in client's language"][0]
