@@ -51,6 +51,7 @@ client message ─▶ Agent loop (Messages API, manual tool loop)
                                             • client_confirmation must be the client's own words,
                                               written after the quote (no fabricated "yes")
                                             • one confirmation → at most one order
+                                            • one quote → at most one order (a repeated "yes" can't reorder)
                                             • site must belong to this client
                                             • replayed tool_use_id → stored result, no side effect
 ```
@@ -58,9 +59,12 @@ client message ─▶ Agent loop (Messages API, manual tool loop)
 Other production details:
 
 - **Cost and abuse limits:** input length cap, messages per chat, model calls per reply (stops runaway tool loops)
-  and a token budget per chat. The public demo adds a global daily cap.
-- **Failure handling:** API errors and refusals roll the exchange back, so the client can simply retry. Server-side
-  refusal fallback is enabled (`fallbacks="default"`).
+  and a token budget per chat that counts cache and fallback attempts. The public demo adds a global daily cap.
+  Prompt caching is on, since the system prompt, tools and history are resent on every step of the tool loop.
+- **Failure handling:** API errors and refusals roll the exchange back (history and session state), so the client
+  can simply retry. The one exception is a request that was already created: that exchange is kept and the client
+  is told the request number, so a retry can't order twice. A tool call cut off by `max_tokens` is never run.
+  Server-side refusal fallback is enabled (`fallbacks="default"`).
 - **Prompt-injection posture:** client text is treated as data. Even when the prompt is bypassed, the tools still
   enforce every rule above.
 - **Deterministic tests:** `ScriptedGateway` replays canned model turns, so the whole loop is tested in CI with no

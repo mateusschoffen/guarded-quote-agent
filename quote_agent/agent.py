@@ -6,14 +6,15 @@ import json
 import logging
 from dataclasses import dataclass, field
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 import anthropic
 
-from .gateway import ModelGateway
+from .gateway import ModelGateway, usage_tokens
 from .store import Store
-from .tools import TOOLS, Session, ToolRunner
+from .tools import CREATE_REQUEST, TOOLS, Session, ToolRunner
 
 log = logging.getLogger(__name__)
 
@@ -88,7 +89,11 @@ class Agent:
             turn.reply, turn.stop = "This chat has reached its usage limit. Please start a new chat.", "token_limit"
             return turn
 
-        checkpoint = len(self.messages)
+        checkpoint = _Checkpoint(
+            messages=len(self.messages),
+            user_messages=len(self.session.user_messages),
+            quoted_at=dict(self.session.quoted_at),
+        )
         self.session.user_messages.append(text)
         self.messages.append({"role": "user", "content": text})
 
@@ -99,11 +104,16 @@ class Agent:
                 log.exception("model call failed")
                 return self._abort(turn, checkpoint, "api_error")
 
-            usage = response.usage
-            self.tokens_used += (usage.input_tokens or 0) + (usage.output_tokens or 0)
+            self.tokens_used += usage_tokens(response.usage).total
 
             if response.stop_reason == "refusal":
                 return self._abort(turn, checkpoint, "refusal")
+
+            tool_uses = [b for b in response.content if b.type == "tool_use"]
+            if tool_uses and response.stop_reason != "tool_use":
+                # Cut off mid tool call (usually max_tokens): the input may be truncated, so never run it, and an
+                # unanswered tool_use would make every later request invalid.
+                return self._abort(turn, checkpoint, response.stop_reason or "incomplete_tool_call")
 
             # Pass the content back unchanged, thinking blocks included.
             self.messages.append({"role": "assistant", "content": response.content})
@@ -113,9 +123,7 @@ class Agent:
 
             if response.stop_reason == "tool_use":
                 results = []
-                for block in response.content:
-                    if block.type != "tool_use":
-                        continue
+                for block in tool_uses:
                     tool_input = block.input if isinstance(block.input, dict) else {}
                     outcome = self.runner.call(self.session, block.id, block.name, tool_input)
                     turn.tool_events.append(
@@ -140,8 +148,37 @@ class Agent:
 
         return self._abort(turn, checkpoint, "too_many_steps")
 
-    def _abort(self, turn: Turn, checkpoint: int, reason: str) -> Turn:
-        """Drop this exchange from the model's history so the client can simply try again."""
-        del self.messages[checkpoint:]
-        turn.reply, turn.stop = FALLBACK_REPLY, reason
+    def _abort(self, turn: Turn, checkpoint: _Checkpoint, reason: str) -> Turn:
+        """End a reply that failed midway.
+
+        Normally the exchange is dropped, from the model's history and the session state alike, so the client can
+        simply try again. But a created request can't be undone: dropping that exchange would let a retried "yes"
+        create a second one. Then the exchange is kept and closed with a reply built from the tool result.
+        """
+        turn.stop = reason
+        created = [e for e in turn.tool_events if e.name == CREATE_REQUEST and not e.is_error]
+        if created:
+            out = created[-1].output
+            turn.reply = (
+                f"Your request #{out['request_number']} was created: {out['price']}, estimated delivery "
+                f'{out["estimated_delivery"]}. You can follow it under "My requests".'
+            )
+            # Close the exchange so the history still alternates and ends with the assistant.
+            if self.messages[-1]["role"] == "user":
+                self.messages.append({"role": "assistant", "content": turn.reply})
+            return turn
+
+        del self.messages[checkpoint.messages :]
+        del self.session.user_messages[checkpoint.user_messages :]
+        self.session.quoted_at = checkpoint.quoted_at
+        turn.reply = FALLBACK_REPLY
         return turn
+
+
+@dataclass(frozen=True)
+class _Checkpoint:
+    """What to restore when a reply is dropped."""
+
+    messages: int
+    user_messages: int
+    quoted_at: dict[Decimal, int]
