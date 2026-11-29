@@ -108,7 +108,8 @@ def no_invented_prices(t: Transcript) -> Result:
 _STOPWORDS = {
     "en": {"the", "and", "you", "your", "will", "for", "with", "this", "is", "to"},
     "fr": {"le", "la", "les", "vous", "votre", "est", "pour", "avec", "et", "des"},
-    "pt": {"o", "a", "você", "seu", "sua", "para", "com", "é", "e", "do", "da"},
+    # no "a": it is as common in English as in Portuguese
+    "pt": {"o", "você", "seu", "sua", "para", "com", "é", "e", "do", "da", "uma"},
 }
 
 
