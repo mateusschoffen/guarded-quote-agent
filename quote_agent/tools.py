@@ -5,6 +5,7 @@ Every check here runs in code, not in the prompt:
 - pricing: prices come only from pricing.quote(); create_request re-prices from hours
 - quote-before-create: a request can only use hours that were quoted in this conversation
 - real confirmation: the confirmation text must be something the user actually wrote, after the quote
+- one order per quote and per confirmation: more work needs a new quote and a new "yes"
 - idempotency: a tool_use_id runs once; a replay returns the stored result
 """
 
@@ -104,6 +105,8 @@ class Session:
     quoted_at: dict[Decimal, int] = field(default_factory=dict)
     # user message index -> request number: one confirmation creates at most one request
     used_confirmations: dict[int, int] = field(default_factory=dict)
+    # (hours, quoted_at index) -> request number: one quote creates at most one request
+    used_quotes: dict[tuple[Decimal, int], int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -220,6 +223,12 @@ class ToolRunner:
                 f"That confirmation was already used for request #{session.used_confirmations[confirmed_in]}. "
                 "Do not create it again."
             )
+        # A repeated "yes" (say, the client retrying after an error) is new text, so it would pass the check above.
+        if (q.hours, quoted_after) in session.used_quotes:
+            raise ToolError(
+                f"This quote was already used for request #{session.used_quotes[q.hours, quoted_after]}. "
+                "Do not create it again. For more work, quote it again and ask the client to confirm."
+            )
 
         active_ids = {s.id for s in self.store.active_sites(session.client_id)}
         if site_id is None:
@@ -240,6 +249,7 @@ class ToolRunner:
         )
         self.store.requests.append(request)
         session.used_confirmations[confirmed_in] = request.id
+        session.used_quotes[q.hours, quoted_after] = request.id
         return {
             "request_number": request.id,
             "price": pricing.money(q.price),

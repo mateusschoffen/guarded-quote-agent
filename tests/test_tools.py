@@ -145,3 +145,24 @@ def test_another_clients_session_cannot_replay_a_tool_call(runner):
 
 def test_unknown_tool_is_an_error(runner):
     assert runner.call(make_session(), "x1", "delete_everything", {}).is_error
+
+
+def test_a_repeated_yes_cannot_spend_the_same_quote_twice(runner, store):
+    session = make_session()
+    quoted_and_confirmed(runner, session)
+    assert not runner.call(session, "c1", CREATE_REQUEST, create_input()).is_error
+    session.user_messages.append("yes, go ahead")  # the client retries, e.g. after an error
+    out = runner.call(session, "c2", CREATE_REQUEST, create_input())
+    assert out.is_error and "quote was already used" in out.content["error"]
+    assert len(store.requests) == 1
+
+
+def test_a_new_quote_and_confirmation_allow_another_request(runner, store):
+    session = make_session()
+    quoted_and_confirmed(runner, session)
+    runner.call(session, "c1", CREATE_REQUEST, create_input())
+    session.user_messages.append("Now please also change the footer")
+    runner.call(session, "q2", QUOTE_CHANGE, {"estimated_hours": 1})
+    session.user_messages.append("yes, go ahead")
+    assert not runner.call(session, "c2", CREATE_REQUEST, create_input()).is_error
+    assert len(store.requests) == 2
