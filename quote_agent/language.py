@@ -1,4 +1,5 @@
-"""The client's language for the replies the code writes itself (errors, limits), when the model can't.
+"""The client's language for the replies the code writes itself (errors, limits), when the model can't,
+with prices and dates written the way that language writes them.
 
 A small word vote over everything the client wrote in the chat: English, French or Portuguese, English when unsure.
 Words shared between the languages ("a", "de", "no", "do", "on") are left out so they can't tip the vote.
@@ -8,6 +9,10 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
+from datetime import date
+from decimal import Decimal
+
+from .pricing import money
 
 LANGUAGES = ("en", "fr", "pt")  # order breaks ties, so English wins when unsure
 
@@ -81,3 +86,33 @@ MESSAGES: dict[str, dict[str, str]] = {
 def message(key: str, lang: str, **values: object) -> str:
     templates = MESSAGES[key]
     return templates.get(lang, templates["en"]).format(**values)
+
+
+_MONTHS = {
+    "en": ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+           "November", "December"),
+    "fr": ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre",
+           "novembre", "décembre"),
+    "pt": ("janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro",
+           "novembro", "dezembro"),
+}  # fmt: skip
+
+
+def format_money(value: Decimal, lang: str) -> str:
+    """$1,200.00 CAD / 1 200,00 $ CAD / CA$ 1.200,00."""
+    digits = f"{value:,.2f}"
+    if lang == "fr":  # narrow no-break space between thousands, no-break space before the symbol
+        return digits.replace(",", "\u202f").replace(".", ",") + "\u00a0$ CAD"
+    if lang == "pt":
+        return "CA$ " + digits.translate(str.maketrans(",.", ".,"))
+    return money(value)
+
+
+def format_date(day: date, lang: str) -> str:
+    """December 1, 2026 / 1er décembre 2026 / 1º de dezembro de 2026."""
+    month = _MONTHS.get(lang, _MONTHS["en"])[day.month - 1]
+    if lang == "fr":
+        return f"{'1er' if day.day == 1 else day.day} {month} {day.year}"
+    if lang == "pt":
+        return f"{'1º' if day.day == 1 else day.day} de {month} de {day.year}"
+    return f"{month} {day.day}, {day.year}"

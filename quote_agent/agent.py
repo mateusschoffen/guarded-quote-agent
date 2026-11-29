@@ -13,7 +13,7 @@ from typing import Any
 import anthropic
 
 from .gateway import ModelGateway, usage_tokens
-from .language import detect_language, message
+from .language import detect_language, format_date, format_money, message
 from .store import Store
 from .tools import CREATE_REQUEST, TOOLS, Session, ToolRunner
 
@@ -159,12 +159,13 @@ class Agent:
         created = [e for e in turn.tool_events if e.name == CREATE_REQUEST and not e.is_error]
         if created:
             out = created[-1].output
+            request = next(r for r in self.store.requests if r.id == out["request_number"])
             turn.reply = message(
                 "created",
                 turn.language,
-                number=out["request_number"],
-                price=out["price"],
-                delivery=out["estimated_delivery"],
+                number=request.id,
+                price=format_money(request.price, turn.language),
+                delivery=format_date(date.fromisoformat(out["estimated_delivery"]), turn.language),
             )
             # Close the exchange so the history still alternates and ends with the assistant.
             if self.messages[-1]["role"] == "user":

@@ -63,7 +63,7 @@ Other production details:
   Prompt caching is on, since the system prompt, tools and history are resent on every step of the tool loop.
 - **Failure handling:** API errors and refusals roll the exchange back (history and session state), so the client
   can simply retry. The one exception is a request that was already created: that exchange is kept and the client
-  is told the request number, in their language, so a retry can't order twice. A tool call cut off by `max_tokens` is never run.
+  is told the request number, in their language (price and date included), so a retry can't order twice. A tool call cut off by `max_tokens` is never run.
   Server-side refusal fallback is enabled (`fallbacks="default"`).
 - **Prompt-injection posture:** client text is treated as data. Even when the prompt is bypassed, the tools still
   enforce every rule above.
