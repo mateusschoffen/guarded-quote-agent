@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -69,8 +70,14 @@ class Agent:
         self.messages: list[dict[str, Any]] = []
         self.turns: list[Turn] = []
         self.tokens_used = 0
+        # One reply at a time per chat: a UI can fire two at once, and interleaved turns would corrupt the history.
+        self._replying = threading.Lock()
 
     def reply(self, user_text: str) -> Turn:
+        with self._replying:
+            return self._reply(user_text)
+
+    def _reply(self, user_text: str) -> Turn:
         text = user_text.strip()
         lang = detect_language([*self.session.user_messages, text])
         turn = Turn(user=text, reply="", language=lang)
