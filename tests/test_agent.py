@@ -231,3 +231,36 @@ def test_api_error_reply_is_in_portuguese_for_a_portuguese_client():
     assert turn.stop == "api_error"
     assert turn.reply.startswith("Desculpe")
     assert agent.messages == []
+
+
+def test_two_messages_at_once_on_the_same_chat_are_answered_one_after_the_other():
+    # A web UI can fire two replies on one chat together (Enter and the Send button). Interleaved, the history
+    # would hold two user turns in a row, which the API rejects for the rest of the chat.
+    import threading
+    import time
+    from itertools import pairwise
+
+    class SlowGateway(ScriptedGateway):
+        def create(self, **kwargs):
+            turn = super().create(**kwargs)
+            time.sleep(0.2)
+            return turn
+
+    gateway = SlowGateway([text_turn("First answer."), text_turn("Second answer.")])
+    agent = Agent(gateway, demo_store(), client_id=1, today=TODAY)
+    start = threading.Barrier(2)
+
+    def send(text):
+        start.wait()
+        agent.reply(text)
+
+    threads = [threading.Thread(target=send, args=(t,)) for t in ("hello", "are you there?")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert [m["role"] for m in agent.messages] == ["user", "assistant", "user", "assistant"]
+    for request in gateway.requests:
+        roles = [m["role"] for m in request]
+        assert roles[-1] == "user" and all(a != b for a, b in pairwise(roles))
