@@ -5,7 +5,7 @@ description = "A Claude agent that scopes and quotes website change requests, wi
 requires-python = ">=3.12"
 license = { text = "MIT" }
 authors = [{ name = "Mateus Schoffen" }]
-dependencies = ["anthropic==2.14.0", "gradio==6.32.0"]
+dependencies = ["anthropic==2.17.0", "gradio==6.33.0"]
 
 [project.optional-dependencies]
 dev = ["pytest==9.2.0", "ruff==0.17.6"]
