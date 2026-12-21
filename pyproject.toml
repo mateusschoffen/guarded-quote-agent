@@ -5,10 +5,10 @@ description = "A Claude agent that scopes and quotes website change requests, wi
 requires-python = ">=3.12"
 license = { text = "MIT" }
 authors = [{ name = "Mateus Schoffen" }]
-dependencies = ["anthropic==2.20.0", "gradio==6.33.0"]
+dependencies = ["anthropic==2.22.0", "gradio==6.34.0"]
 
 [project.optional-dependencies]
-dev = ["pytest==9.2.0", "ruff==0.17.7"]
+dev = ["pytest==9.2.0", "ruff==0.17.8"]
 
 [build-system]
 requires = ["setuptools>=75"]
