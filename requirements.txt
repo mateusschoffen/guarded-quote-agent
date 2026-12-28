@@ -1,2 +1,2 @@
-anthropic==2.20.0
-gradio==6.33.0
+anthropic==2.22.0
+gradio==6.34.0
