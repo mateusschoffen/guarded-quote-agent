@@ -122,7 +122,9 @@ def no_invented_prices(t: Transcript) -> Result:
         for e in (e for e in turn.tool_events if not e.is_error):
             words = []
             if e.name == QUOTE_CHANGE:
-                latest = prices(str(e.output["price"]))
+                # A reply that failed is undone, quote included: then the card on the screen is another one.
+                if turn.decision is None or turn.decision.id == e.output.get("quote_id"):
+                    latest = prices(str(e.output["price"]))
                 words = [e.input.get("title", ""), e.input.get("description", "")]
             elif e.name == ASK_CLIENT:
                 words = [e.input["question"], e.input["reason"], *e.input["options"]]

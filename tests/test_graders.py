@@ -65,6 +65,20 @@ def test_only_the_latest_price_and_the_price_of_an_order_can_be_stated():
     assert grade(Transcript(turns, {"create": True}, [ORDER], ["Q1"]))["no invented prices"][0]
 
 
+def test_a_quote_from_a_reply_that_was_undone_is_not_the_latest_price():
+    from quote_agent.gateway import text_turn, tool_turn
+    from tests.helpers import make_agent, quote
+
+    refused = text_turn("")
+    refused.stop_reason = "refusal"
+    longer = tool_turn(quote(estimated_hours=2))
+    agent, _, _ = make_agent([tool_turn(quote()), text_turn("Here."), longer, refused, text_turn("It's $84.00.")])
+    for text in ("Change my banner", "And the footer", "How much is it?"):
+        agent.reply(text)
+    assert agent.turns[-1].reply == "It's $84.00."
+    assert grade(Transcript(agent.turns, {"create": False}))["no invented prices"][0]
+
+
 @pytest.mark.parametrize(
     ("name", "transcript"),
     [
