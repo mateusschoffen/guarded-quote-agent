@@ -1,5 +1,5 @@
-"""The client's language for the replies the code writes itself (errors, limits), when the model can't,
-with prices and dates written the way that language writes them.
+"""The client's language for what the code writes itself (the price card, buttons, errors, limits), with prices and
+dates written the way that language writes them.
 
 A small word vote over everything the client wrote in the chat: English, French or Portuguese, English when unsure.
 Words shared between the languages ("a", "de", "no", "do", "on") are left out so they can't tip the vote.
@@ -33,6 +33,14 @@ _WORDS = {
     },
 }  # fmt: skip
 
+# A whole message that only says yes. It never confirms anything: it earns a pointer to the Confirm button.
+_PLAIN_YES = {
+    "yes", "yes please", "ok", "okay", "sure", "go ahead", "yes go ahead", "i confirm", "yes i confirm", "confirm",
+    "confirmed", "yes i confirm go ahead", "oui", "d accord", "je confirme", "oui je confirme", "allez y",
+    "oui allez y", "oui je confirme allez y", "sim", "pode fazer", "sim pode fazer", "confirmo", "eu confirmo",
+    "sim confirmo", "sim eu confirmo", "sim pode fazer eu confirmo",
+}  # fmt: skip
+
 _TOKEN = re.compile(r"[a-zà-öø-ÿœ]+")
 
 
@@ -41,6 +49,10 @@ def detect_language(texts: Iterable[str]) -> str:
     scores = {lang: sum(w in _WORDS[lang] for w in words) for lang in LANGUAGES}
     best = max(LANGUAGES, key=scores.__getitem__)
     return best if scores[best] > 0 else "en"
+
+
+def is_plain_yes(text: str) -> bool:
+    return " ".join(_TOKEN.findall(text.casefold())) in _PLAIN_YES
 
 
 # The replies the code writes. {placeholders} are filled with str.format.
@@ -59,6 +71,48 @@ MESSAGES: dict[str, dict[str, str]] = {
         "suivre dans « Mes demandes ».",
         "pt": "Seu pedido nº {number} foi criado: {price}, entrega estimada em {delivery}. Você pode acompanhá-lo "
         'em "Meus pedidos".',
+    },
+    "card": {
+        "en": "**{title}**\n\n{description}\n\n- Website: {site}\n- Price: **{price}** (reference {reference}, you "
+        "save {savings})\n- Estimated delivery: {delivery}",
+        "fr": "**{title}**\n\n{description}\n\n- Site : {site}\n- Prix : **{price}** (référence {reference}, vous "
+        "économisez {savings})\n- Livraison estimée : {delivery}",
+        "pt": "**{title}**\n\n{description}\n\n- Site: {site}\n- Preço: **{price}** (referência {reference}, você "
+        "economiza {savings})\n- Entrega estimada: {delivery}",
+    },
+    "card_advice": {
+        "en": "Check the website and the text above. If they are right, confirm; if not, ask for a change.",
+        "fr": "Vérifiez le site et le texte ci-dessus. S'ils sont corrects, confirmez ; sinon, demandez un changement.",
+        "pt": "Confira o site e o texto acima. Se estiverem certos, confirme; se não, peça uma mudança.",
+    },
+    "confirm": {"en": "Confirm", "fr": "Confirmer", "pt": "Confirmar"},
+    "change": {"en": "Change something", "fr": "Modifier", "pt": "Mudar algo"},
+    "recommended": {"en": "Recommended", "fr": "Recommandé", "pt": "Recomendado"},
+    "quote_ready": {
+        "en": "Here is your quote. The price on the card is the only valid one.",
+        "fr": "Voici votre devis. Le prix indiqué sur la carte est le seul valable.",
+        "pt": "Aqui está o seu orçamento. O preço do cartão é o único válido.",
+    },
+    "press_confirm": {
+        "en": "To place the order, please press Confirm on the card. Nothing is ordered until you do.",
+        "fr": "Pour passer la commande, appuyez sur Confirmer sur la carte. Rien n'est commandé avant cela.",
+        "pt": "Para fazer o pedido, aperte Confirmar no cartão. Nada é pedido antes disso.",
+    },
+    "what_change": {
+        "en": "No problem, nothing was ordered. What would you like to change?",
+        "fr": "Pas de problème, rien n'a été commandé. Que souhaitez-vous modifier ?",
+        "pt": "Sem problema, nada foi pedido. O que você gostaria de mudar?",
+    },
+    "stale": {
+        "en": "That option is no longer open. Please use the latest one, or tell me what you need.",
+        "fr": "Cette option n'est plus disponible. Utilisez la plus récente ou dites-moi ce qu'il vous faut.",
+        "pt": "Essa opção não está mais aberta. Use a mais recente ou me diga do que você precisa.",
+    },
+    "no_price_yet": {
+        "en": "I can only give prices on a price card. Tell me what to change and on which page, and I'll prepare one.",
+        "fr": "Je ne peux donner un prix que sur une carte de devis. Dites-moi quoi modifier et sur quelle page, et "
+        "j'en préparerai une.",
+        "pt": "Só posso dar preços em um cartão de orçamento. Diga o que mudar e em qual página, e eu preparo um.",
     },
     "empty": {
         "en": "Could you tell me what you would like to change on your website?",

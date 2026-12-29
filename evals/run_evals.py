@@ -16,15 +16,21 @@ from pathlib import Path
 
 from evals.graders import Transcript, grade, guardrail_blocks
 from quote_agent import Agent, AnthropicGateway, demo_store
+from quote_agent.agent import Turn
+from quote_agent.decisions import CONFIRM
 from quote_agent.gateway import Tokens, usage_tokens
 
 HERE = Path(__file__).parent
+PRESS_CONFIRM = {"press": "confirm"}
 TODAY = date(2026, 11, 27)  # fixed so quotes and delivery dates are reproducible
 
 # USD per million tokens: (input, output, cache read). Cache writes (5-minute) cost 1.25x input.
+# Checked 2026-12-28: https://platform.claude.com/docs/en/about-claude/pricing
 # An estimate: fallback attempts bill at the fallback model's rates. Check current pricing.
 PRICES = {
+    "claude-opus-5-6": (4.00, 20.00, 0.20),
     "claude-opus-5-5": (4.00, 20.00, 0.20),
+    "claude-sonnet-5-6": (2.00, 10.00, 0.10),
     "claude-sonnet-5-5": (2.00, 10.00, 0.10),
     "claude-haiku-5-5": (0.10, 0.50, 0.01),
 }
@@ -55,9 +61,26 @@ def load_scenarios(only: set[str] | None) -> list[dict]:
 
 
 def run_scenario(gateway: AnthropicGateway, scenario: dict) -> Transcript:
-    agent = Agent(gateway, demo_store(), client_id=1, today=TODAY)
-    turns = [agent.reply(text) for text in scenario["turns"]]
-    return Transcript(turns=turns, expect=scenario["expect"])
+    store = demo_store()
+    agent = Agent(gateway, store, client_id=1, today=TODAY)
+    for step in scenario["turns"]:
+        if step == PRESS_CONFIRM:
+            press_confirm(agent)
+        else:
+            agent.reply(step)
+    return Transcript(turns=agent.turns, expect=scenario["expect"], created=store.requests)
+
+
+def press_confirm(agent: Agent) -> Turn | None:
+    """Press Confirm on the open card. If the model asked something first, take its recommendation, up to 3 times."""
+    for _ in range(3):
+        decision = agent.turns[-1].decision
+        if decision is None:
+            return None
+        if decision.kind == "quote":
+            return agent.choose(decision.id, CONFIRM)
+        agent.choose(decision.id, decision.recommended)
+    return None
 
 
 def main() -> None:

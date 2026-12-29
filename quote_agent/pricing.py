@@ -13,6 +13,17 @@ MIN_HOURS = Decimal("0.5")
 MAX_HOURS = Decimal("40")  # above this it is a project, not a change request
 HOURS_PER_BUSINESS_DAY = 4  # the team splits its day between requests
 
+# The hours each type of work can take. The model picks the type and estimates the hours; the range is not its call,
+# so a client can't talk it into a new page in half an hour.
+WORK_TYPES: dict[str, tuple[Decimal, Decimal]] = {
+    "text_or_image": (Decimal("0.5"), Decimal("2")),
+    "existing_section": (Decimal("1"), Decimal("6")),
+    "new_page": (Decimal("4"), Decimal("16")),
+    "form_or_integration": (Decimal("2"), Decimal("16")),
+    "other_change": (Decimal("2"), MAX_HOURS),
+}
+PROJECT = "project"  # a redesign, a new site, an online store: never quoted in the chat
+
 
 @dataclass(frozen=True)
 class Quote:
@@ -32,7 +43,6 @@ class Quote:
             "savings": money(self.savings),
             "business_days": self.business_days,
             "estimated_delivery": self.delivery_date.isoformat(),
-            "note": "Use these exact values. Never change, round or negotiate them.",
         }
 
 
@@ -57,7 +67,7 @@ def parse_hours(raw: object) -> Decimal:
     if hours > MAX_HOURS:
         raise ValueError(
             f"Over {MAX_HOURS} hours is a project, not a change request. "
-            "Do not create a request: tell the client the team will contact them for a project quote."
+            "Do not quote it: tell the client the team will contact them for a project quote."
         )
     # Half-hour granularity keeps quotes reproducible.
     return (hours * 2).to_integral_value(rounding=ROUND_HALF_UP) / 2
@@ -73,8 +83,25 @@ def add_business_days(start: date, days: int) -> date:
     return current
 
 
-def quote(hours_raw: object, today: date) -> Quote:
+def check_work_type(work_type: object, hours: Decimal) -> None:
+    """Refuse hours outside the range of the type of work. Raises ValueError with a message the model can act on."""
+    if work_type == PROJECT:
+        raise ValueError(
+            "A project is not quoted in the chat: tell the client the team will contact them for a project quote."
+        )
+    if not isinstance(work_type, str) or work_type not in WORK_TYPES:
+        raise ValueError(f"work_type must be one of: {', '.join([*WORK_TYPES, PROJECT])}.")
+    low, high = WORK_TYPES[work_type]
+    if not low <= hours <= high:
+        raise ValueError(
+            f"{work_type} takes {low} to {high} hours, not {hours}. Correct the estimate; "
+            "never pick another type of work to change the price."
+        )
+
+
+def quote(work_type: object, hours_raw: object, today: date) -> Quote:
     hours = parse_hours(hours_raw)
+    check_work_type(work_type, hours)
     reference = _cents(hours * REFERENCE_RATE)
     price = _cents(reference * (1 - STUDIO_DISCOUNT))
     business_days = math.ceil(hours / HOURS_PER_BUSINESS_DAY) + 1  # +1 day for review
