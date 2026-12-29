@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Guarded quote agent: an AI that can't change the price</title>
+<meta name="description" content="Step through seven conversations with an AI agent that quotes work for a web studio, and see what the code lets through and what it blocks.">
+<link rel="canonical" href="https://mateusschoffen.github.io/guarded-quote-agent/">
+<link rel="alternate" hreflang="en" href="https://mateusschoffen.github.io/guarded-quote-agent/">
+<link rel="alternate" hreflang="pt-BR" href="https://mateusschoffen.github.io/guarded-quote-agent/pt/">
+<link rel="alternate" hreflang="x-default" href="https://mateusschoffen.github.io/guarded-quote-agent/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Guarded quote agent: an AI that can't change the price">
+<meta property="og:description" content="Step through seven conversations with an AI agent that quotes work for a web studio, and see what the code lets through and what it blocks.">
+<meta property="og:url" content="https://mateusschoffen.github.io/guarded-quote-agent/">
+<meta property="og:image" content="https://mateusschoffen.github.io/guarded-quote-agent/img/social.png">
+<meta property="og:image:alt" content="An AI agent that quotes work but can't change the price">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/space-grotesk-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="page.css">
+<script type="module" src="page.js"></script>
+</head>
+<body data-traces="traces.json">
+<header class="top wrap">
+  <a href="https://github.com/mateusschoffen/guarded-quote-agent">Code on GitHub</a>
+  <nav aria-label="Language"><a href="./" aria-current="page">English</a><a href="pt/" lang="pt-BR" hreflang="pt-BR" data-language>Português</a></nav>
+</header>
+<main>
+  <div class="intro wrap">
+    <h1>An AI agent that quotes work but can't change the price</h1>
+    <p>A bakery chats with a web studio's AI agent to order changes to its website. The client orders with a button.</p>
+    <p>The <strong>model</strong> is the AI that writes the replies. The <strong>code</strong> is a set of fixed rules that the AI can't change: it sets the price and decides what is allowed.</p>
+    <p>Pick a conversation and step through it. In six of the seven, something goes wrong, and the code has to deal with it.</p>
+  </div>
+  <div class="wrap">
+    <noscript><p>The conversations need JavaScript. The <a href="https://github.com/mateusschoffen/guarded-quote-agent#readme">README on GitHub</a> shows six of them as a table.</p></noscript>
+    <p id="failed" role="alert" hidden></p>
+    <section class="player" id="player" aria-label="Conversations, step by step" hidden>
+      <ul class="stories" id="stories"></ul>
+      <div class="stage" id="stage" tabindex="-1">
+        <header>
+          <h2 id="title"></h2>
+          <p id="lead"></p>
+        </header>
+        <div class="panes">
+          <div class="pane behind">
+            <h3>Behind the chat</h3>
+            <div class="scene" id="scene" aria-live="polite"></div>
+          </div>
+          <div class="pane">
+            <h3>What the client sees</h3>
+            <div class="chat" id="chat" tabindex="0" role="region" aria-label="What the client sees"></div>
+            <p class="orders" id="orders"></p>
+          </div>
+        </div>
+        <p class="ending" id="ending" hidden></p>
+        <div class="controls">
+          <button type="button" id="back"></button>
+          <button type="button" class="next" id="next"></button>
+          <div class="track" id="track" aria-hidden="true"></div>
+          <span class="count" id="count"></span>
+        </div>
+      </div>
+    </section>
+    <p class="note">The model's lines are scripted here, so that it does its worst. Every price, card, refusal and order comes from running the real code, and an automatic test fails if these conversations fall behind it. All names and data are fictional.</p>
+  </div>
+  <div class="below wrap">
+    <section>
+      <h2>Who decides what</h2>
+      <dl class="who">
+        <div><dt>The model proposes</dt><dd>What to ask, what kind of work it is, how many hours it takes, and how to describe it.</dd></div>
+        <div><dt>The code decides</dt><dd>Whose websites these are, how many hours each kind of work can take, the price, the delivery date, and what the card says.</dd></div>
+        <div><dt>The client confirms</dt><dd>With the Confirm button on the price card. Nothing typed in the chat creates an order.</dd></div>
+      </dl>
+    </section>
+    <section>
+      <h2>Where the price comes from</h2>
+      <p class="sum"><span>1 hour × $120 = $120,</span> <span>minus 30%:</span> <span><strong>$84</strong></span></p>
+      <p>The studio charges 30% less than the market reference. The model only estimates the hours, and each kind of work has its own range. A new page, for example, takes 4 to 16.</p>
+    </section>
+    <section>
+      <h2>What the code can't promise</h2>
+      <ul class="plain"><li>The model can pick the wrong kind of work, or misjudge the hours within the range.</li><li>It can promise something in words, such as “half price” or “your order is placed”.</li><li>It can repeat a number the client typed as if it were a price.</li></ul>
+      <p>In every case, the card shows the price that will be charged, and nothing is ordered until the client confirms it.</p>
+    </section>
+    <section>
+      <h2>Look inside</h2>
+      <p>The <a href="https://github.com/mateusschoffen/guarded-quote-agent#readme">README</a> explains the structure and how to run it. The <a href="https://github.com/mateusschoffen/guarded-quote-agent/blob/main/tests/test_attacks.py">attacks are automatic tests</a>, and <a href="https://github.com/mateusschoffen/guarded-quote-agent/blob/main/tests/test_malicious_model.py">another test</a> invents 1,000 more conversations with a model that says and tries things at random.</p>
+    </section>
+  </div>
+</main>
+<footer><div class="wrap"><p>Made by <a href="https://mateusschoffen.github.io/">Mateus Schoffen</a>. This page has no cookies and no tracking.</p></div></footer>
+</body>
+</html>

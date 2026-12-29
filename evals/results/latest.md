@@ -1,9 +1,9 @@
 # Latest eval results
 
-Not run yet. The suite calls the Claude API, so the first run happens once an API key is configured:
+Not run yet. The 24 conversations call the Claude API, so the first run happens once an API key is configured:
 
 ```bash
 python -m evals.run_evals --runs 3
 ```
 
-This file is overwritten by the runner, and a JSON file per run is saved next to it.
+The runner overwrites this file, and saves a chart and a JSON file next to it.

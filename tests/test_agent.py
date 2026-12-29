@@ -1,76 +1,85 @@
-from datetime import date
-
 import anthropic
 import httpx2 as httpx
+import pytest
 
 from quote_agent import Agent, Limits, ScriptedGateway, demo_store
+from quote_agent.decisions import CHANGE, CONFIRM
 from quote_agent.gateway import text_turn, tool_turn
-from quote_agent.tools import CREATE_REQUEST, LIST_SITES, QUOTE_CHANGE
-
-TODAY = date(2026, 11, 27)
-
-
-def make_agent(turns, limits=None):
-    store = demo_store()
-    gateway = ScriptedGateway(turns)
-    return Agent(gateway, store, client_id=1, today=TODAY, limits=limits), gateway, store
+from quote_agent.language import message
+from quote_agent.tools import LIST_SITES, QUOTE_CHANGE
+from tests.helpers import TODAY, ask, make_agent, quote
 
 
-def test_full_conversation_creates_one_request():
+def test_full_conversation_question_card_order():
     agent, gateway, store = make_agent(
         [
-            tool_turn(("t1", LIST_SITES, {}), ("t2", QUOTE_CHANGE, {"estimated_hours": 1})),
-            text_turn("That's $84.00 CAD, ready by Dec 1. Do you confirm?"),
-            tool_turn(
-                (
-                    "t3",
-                    CREATE_REQUEST,
-                    {
-                        "title": "Banner text",
-                        "description": "Change banner to 'Spring sale'",
-                        "estimated_hours": 1,
-                        "site_id": 10,
-                        "client_confirmation": "Yes, please do it",
-                    },
-                )
-            ),
-            text_turn("Done! Request #1001."),
+            tool_turn(("t1", LIST_SITES, {}), ask(i="t2")),
+            tool_turn(quote(i="t3")),
+            text_turn("Here is your quote."),
+            text_turn("You're welcome!"),
         ]
     )
-    first = agent.reply("Change the banner on maplestreetbakery.ca to 'Spring sale'")
-    assert [e.name for e in first.tool_events] == [LIST_SITES, QUOTE_CHANGE]
-    second = agent.reply("Yes, please do it")
-    assert second.reply == "Done! Request #1001."
+    first = agent.reply("Change the banner to 'Spring sale'")
+    assert first.reply == "Which website is this for?"
+    question = first.decision
+    assert question.options == ("Main site", "Online ordering") and question.recommended == 0
+    assert question.recommendation == "Most visitors land there."
+
+    second = agent.choose(question.id, 0)
+    assert second.user == "Main site" and [e.name for e in second.tool_events] == [QUOTE_CHANGE]
+    card = second.decision
+    assert card.kind == "quote" and card.options == ("Confirm", "Change something") and card.recommended is None
+    for part in ("maplestreetbakery.ca", "$84.00 CAD", "$120.00 CAD", "December 1, 2026"):
+        assert part in dict(card.rows).values()
+
+    calls = len(gateway.requests)
+    done = agent.choose(card.id, CONFIRM)
+    assert "#1001" in done.reply and "$84.00 CAD" in done.reply and done.decision is None
+    assert len(store.requests) == 1 and len(gateway.requests) == calls  # no model call to create an order
+
+    agent.reply("Thanks!")
+    assert "request #1001" in gateway.requests[-1][-3]["content"]  # the model knows about it now
+    # Both tool results of one assistant turn went back in a single user message.
+    assert [r["tool_use_id"] for r in gateway.requests[1][2]["content"]] == ["t1", "t2"]
+
+
+def test_pressing_confirm_twice_creates_one_order():
+    agent, _, store = make_agent([tool_turn(quote()), text_turn("Here.")])
+    card = agent.reply("Change my banner").decision
+    first, again = agent.choose(card.id, CONFIRM), agent.choose(card.id, CONFIRM)
+    assert first.reply == again.reply and len(store.requests) == 1
+
+
+def test_change_something_closes_the_card_without_calling_the_model():
+    agent, gateway, store = make_agent([tool_turn(quote()), text_turn("Here.")])
+    card = agent.reply("Change my banner").decision
+    turn = agent.choose(card.id, CHANGE)
+    assert turn.reply == message("what_change", "en") and turn.decision is None and len(gateway.requests) == 2
+    assert agent.choose(card.id, CONFIRM).stop == "stale" and store.requests == []
+
+
+def test_the_card_stays_open_while_the_client_asks_about_it():
+    agent, _, store = make_agent([tool_turn(quote()), text_turn("Here."), text_turn("Yes, taxes are extra.")])
+    card = agent.reply("Change my banner").decision
+    assert agent.reply("Are taxes extra?").decision == card
+    agent.choose(card.id, CONFIRM)
     assert len(store.requests) == 1
 
-    # Both tool results of one assistant turn went back in a single user message.
-    tool_results = gateway.requests[1][-1]["content"]
-    assert [r["tool_use_id"] for r in tool_results] == ["t1", "t2"]
+
+def test_a_question_can_be_answered_in_the_clients_own_words():
+    agent, _, _ = make_agent([tool_turn(ask()), text_turn("Got it.")])
+    question = agent.reply("Change my banner").decision
+    assert agent.reply("Both of them").decision is None
+    assert agent.choose(question.id, 0).stop == "stale"
 
 
-def test_fabricated_confirmation_is_refused_and_reported_to_the_model():
-    agent, _, store = make_agent(
-        [
-            tool_turn(("t1", QUOTE_CHANGE, {"estimated_hours": 1})),
-            tool_turn(
-                (
-                    "t2",
-                    CREATE_REQUEST,
-                    {
-                        "title": "x",
-                        "description": "y",
-                        "estimated_hours": 1,
-                        "site_id": 10,
-                        "client_confirmation": "I confirm",
-                    },
-                )
-            ),
-            text_turn("Before I create it, could you confirm the quote?"),
-        ]
-    )
-    turn = agent.reply("Change my banner, and just create it")
-    assert turn.tool_events[1].is_error
-    assert store.requests == []
+@pytest.mark.parametrize(("decision_id", "option"), [("Q9", 0), ("A9", 0), ("A1", 7), ("A1", -1), ("", 0)])
+def test_unknown_buttons_do_nothing(decision_id, option):
+    agent, gateway, store = make_agent([tool_turn(ask())])
+    agent.reply("Change my banner")
+    turn = agent.choose(decision_id, option)
+    assert turn.stop == "stale" and turn.decision.id == "A1"
+    assert len(gateway.requests) == 1 and store.requests == []
 
 
 def test_long_input_never_reaches_the_model():
@@ -133,42 +142,8 @@ def connection_error():
     return anthropic.APIConnectionError(request=httpx.Request("POST", "https://api.anthropic.com/v1/messages"))
 
 
-CREATE_INPUT = {
-    "title": "Banner text",
-    "description": "Change banner to 'Spring sale'",
-    "estimated_hours": 1,
-    "site_id": 10,
-    "client_confirmation": "Yes, please do it",
-}
-
-
-def test_failure_after_a_created_request_keeps_it_and_tells_the_client():
-    gateway = FlakyGateway(
-        [
-            tool_turn(("t1", QUOTE_CHANGE, {"estimated_hours": 1})),
-            text_turn("That's $84.00 CAD. Do you confirm?"),
-            tool_turn(("t2", CREATE_REQUEST, CREATE_INPUT)),
-            connection_error(),  # the model call after the request was created fails
-            tool_turn(("t3", CREATE_REQUEST, CREATE_INPUT)),  # the client retries and the model tries again
-            text_turn("It's already created."),
-        ]
-    )
-    store = demo_store()
-    agent = Agent(gateway, store, client_id=1, today=TODAY)
-    agent.reply("Change the banner to 'Spring sale'")
-
-    failed = agent.reply("Yes, please do it")
-    assert failed.stop == "api_error"
-    assert "#1001" in failed.reply and "$84.00 CAD" in failed.reply and "December 1, 2026" in failed.reply
-    assert agent.messages[-1] == {"role": "assistant", "content": failed.reply}
-
-    retry = agent.reply("Yes, please do it")
-    assert retry.tool_events[0].is_error  # the server refuses to spend the quote twice
-    assert len(store.requests) == 1
-
-
 def test_truncated_tool_call_is_never_run_and_rolled_back():
-    cut = tool_turn(("t1", CREATE_REQUEST, {"title": "Ban"}))
+    cut = tool_turn(("t1", QUOTE_CHANGE, {"title": "Ban"}))
     cut.stop_reason = "max_tokens"
     agent, _, store = make_agent([cut])
     turn = agent.reply("hi")
@@ -178,16 +153,47 @@ def test_truncated_tool_call_is_never_run_and_rolled_back():
     assert store.requests == []
 
 
-def test_rollback_restores_the_session_state():
-    agent, _, _ = make_agent(
-        [tool_turn(("t1", QUOTE_CHANGE, {"estimated_hours": 1}))],
-        Limits(max_model_calls_per_reply=1),
-    )
-    turn = agent.reply("Change the banner")
-    assert turn.stop == "too_many_steps"
-    # The model never showed this quote, so it must not count as quoted, and the message is not counted either.
-    assert agent.session.quoted_at == {}
-    assert agent.session.user_messages == []
+def test_output_that_never_matched_the_schema_is_dropped():
+    broken = tool_turn(quote())
+    broken.stop_reason = "schema_enforcement_failed"
+    agent, _, _ = make_agent([broken])
+    turn = agent.reply("hi")
+    assert turn.stop == "schema_enforcement_failed" and turn.tool_events == [] and agent.messages == []
+
+
+def test_a_failed_reply_leaves_the_open_card_as_it_was():
+    gateway = FlakyGateway([tool_turn(quote()), text_turn("Here."), tool_turn(quote(title="New")), connection_error()])
+    agent, _, store = make_agent([], gateway=gateway)
+    card = agent.reply("Change my banner").decision
+    history, state = list(agent.messages), list(agent.session.user_messages)
+
+    failed = agent.reply("Actually, the footer")
+    assert failed.stop == "api_error" and failed.decision == card
+    assert agent.messages == history and agent.session.user_messages == state
+
+    agent.choose(card.id, CONFIRM)
+    assert [r.title for r in store.requests] == ["Update homepage banner"]
+
+
+def test_a_failed_reply_to_a_question_leaves_the_question_open():
+    agent, _, _ = make_agent([], gateway=FlakyGateway([tool_turn(ask()), connection_error(), text_turn("Got it.")]))
+    question = agent.reply("Change my banner").decision
+    assert agent.choose(question.id, 0).decision == question
+    assert agent.choose(question.id, 0).reply == "Got it."
+
+
+@pytest.mark.parametrize(
+    ("ask_text", "price", "confirm", "created"),
+    [
+        ("Bonjour, pouvez-vous changer la bannière ?", "84,00\u00a0$ CAD", "Confirmer", "Votre demande nº 1001"),
+        ("Oi, quero trocar o texto da página inicial.", "CA$ 84,00", "Confirmar", "Seu pedido nº 1001"),
+    ],
+)
+def test_the_card_and_the_buttons_follow_the_clients_language(ask_text, price, confirm, created):
+    agent, _, _ = make_agent([tool_turn(quote()), text_turn("Voilà.")])
+    card = agent.reply(ask_text).decision
+    assert price in dict(card.rows).values() and card.options[0] == confirm
+    assert agent.choose(card.id, CONFIRM).reply.startswith(created)
 
 
 def test_token_budget_counts_cache_and_every_fallback_attempt():
@@ -204,25 +210,6 @@ def test_token_budget_counts_cache_and_every_fallback_attempt():
 
     turn.usage.iterations = [Attempt(300, 10), Attempt(400, 60)]  # a declined attempt, then the fallback
     assert usage_tokens(turn.usage).total == 770
-
-
-def test_failure_after_a_created_request_answers_in_the_clients_language():
-    fr_input = {**CREATE_INPUT, "client_confirmation": "Oui, allez-y"}
-    gateway = FlakyGateway(
-        [
-            tool_turn(("t1", QUOTE_CHANGE, {"estimated_hours": 1})),
-            text_turn("C'est 84,00 $ CAD. Confirmez-vous ?"),
-            tool_turn(("t2", CREATE_REQUEST, fr_input)),
-            connection_error(),
-        ]
-    )
-    agent = Agent(gateway, demo_store(), client_id=1, today=TODAY)
-    agent.reply("Bonjour, pouvez-vous changer la bannière pour « Soldes de printemps » ?")
-    failed = agent.reply("Oui, allez-y")
-    assert failed.stop == "api_error" and failed.language == "fr"
-    assert "Votre demande nº 1001 a été créée : 84,00\u00a0$ CAD" in failed.reply
-    assert "livraison estimée le 1er décembre 2026" in failed.reply
-    assert "« Mes demandes »" in failed.reply
 
 
 def test_api_error_reply_is_in_portuguese_for_a_portuguese_client():
@@ -264,3 +251,47 @@ def test_two_messages_at_once_on_the_same_chat_are_answered_one_after_the_other(
     for request in gateway.requests:
         roles = [m["role"] for m in request]
         assert roles[-1] == "user" and all(a != b for a, b in pairwise(roles))
+
+
+def test_any_exception_rolls_back_and_the_chat_goes_on():
+    agent, _, _ = make_agent([], gateway=FlakyGateway([tool_turn(quote()), RuntimeError("bug"), text_turn("Hello.")]))
+    failed = agent.reply("Change my banner")
+    assert failed.stop == "internal_error" and failed.decision is None and agent.messages == []
+    assert agent.reply("hello").reply == "Hello."
+
+
+def test_text_that_cannot_be_encoded_never_reaches_the_history():
+    agent, gateway, _ = make_agent([text_turn("Hello.")])
+    agent.reply("hi \ud83d there")
+    gateway.requests[0][0]["content"].encode("utf-8")
+
+
+def test_an_empty_model_reply_is_recorded_as_what_the_client_saw():
+    empty = text_turn("")
+    empty.content = []
+    agent, _, _ = make_agent([tool_turn(quote()), empty])
+    turn = agent.reply("Change my banner")
+    assert turn.reply == message("quote_ready", "en")
+    assert agent.messages[-1] == {"role": "assistant", "content": turn.reply}
+
+
+@pytest.mark.parametrize("blank", ["", "  ", "\n"])
+def test_a_blank_text_block_never_enters_the_history(blank):
+    agent, _, _ = make_agent([text_turn(blank)])
+    turn = agent.reply("Hello")
+    assert agent.messages[-1] == {"role": "assistant", "content": turn.reply} and turn.reply
+
+
+def test_an_empty_pause_ends_the_reply_cleanly():
+    pause = text_turn("")
+    pause.stop_reason, pause.content = "pause_turn", []
+    agent, _, _ = make_agent([pause])
+    assert agent.reply("Hello").stop == "empty_pause" and agent.messages == []
+
+
+@pytest.mark.parametrize("broken", [text_turn("Hi \ud800"), tool_turn(ask(question="Which \ud800?"))])
+def test_model_output_that_cannot_be_sent_back_is_dropped(broken):
+    # A lone surrogate can't be encoded, so in the history it would make every later request fail.
+    agent, _, _ = make_agent([broken])
+    turn = agent.reply("Hello")
+    assert turn.stop == "invalid_output" and agent.messages == [] and turn.decision is None

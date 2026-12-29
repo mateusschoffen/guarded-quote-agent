@@ -1,4 +1,4 @@
-"""In-memory data for the demo: clients, their sites, created requests and the tool-call ledger."""
+"""In-memory data for the demo: clients, their sites, and the requests created."""
 
 from __future__ import annotations
 
@@ -31,16 +31,7 @@ class ChangeRequest:
     description: str
     hours: Decimal
     price: Decimal
-    client_confirmation: str
-
-
-@dataclass(frozen=True)
-class LedgerEntry:
-    tool_use_id: str
-    client_id: int
-    name: str
-    result: dict[str, object]
-    is_error: bool
+    quote_id: str  # the price card the client confirmed
 
 
 @dataclass
@@ -48,7 +39,6 @@ class Store:
     clients: dict[int, Client] = field(default_factory=dict)
     sites: list[Site] = field(default_factory=list)
     requests: list[ChangeRequest] = field(default_factory=list)
-    ledger: dict[str, LedgerEntry] = field(default_factory=dict)
     lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
 
     def active_sites(self, client_id: int) -> list[Site]:
@@ -56,6 +46,15 @@ class Store:
             (s for s in self.sites if s.client_id == client_id and s.active),
             key=lambda s: s.domain,
         )
+
+    def is_active_site(self, client_id: int, site_id: int) -> bool:
+        return any(s.id == site_id for s in self.active_sites(client_id))
+
+    def add_request(self, **request: object) -> ChangeRequest:
+        with self.lock:
+            created = ChangeRequest(id=len(self.requests) + 1001, **request)  # type: ignore[arg-type]
+            self.requests.append(created)
+            return created
 
     def requests_for(self, client_id: int) -> list[ChangeRequest]:
         return [r for r in self.requests if r.client_id == client_id]

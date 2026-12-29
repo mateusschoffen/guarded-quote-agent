@@ -10,8 +10,8 @@ from typing import Any, Protocol
 import anthropic
 from anthropic.types.beta import BetaMessage, BetaTextBlock, BetaToolUseBlock, BetaUsage
 
-DEFAULT_MODEL = "claude-opus-5-5"
-# Thinking is always on for Claude Opus 5.5 and counts toward max_tokens, so leave room for it plus a tool call.
+DEFAULT_MODEL = "claude-opus-5-6"
+# Thinking is always on for Claude Opus 5.6 and counts toward max_tokens, so leave room for it plus a tool call.
 DEFAULT_MAX_TOKENS = 8192
 
 

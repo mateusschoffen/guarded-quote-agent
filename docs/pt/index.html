@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Guarded quote agent: uma IA que não consegue mudar o preço</title>
+<meta name="description" content="Acompanhe sete conversas com um agente de IA que faz orçamentos para um estúdio de sites e veja o que o código deixa passar e o que ele bloqueia.">
+<link rel="canonical" href="https://mateusschoffen.github.io/guarded-quote-agent/pt/">
+<link rel="alternate" hreflang="en" href="https://mateusschoffen.github.io/guarded-quote-agent/">
+<link rel="alternate" hreflang="pt-BR" href="https://mateusschoffen.github.io/guarded-quote-agent/pt/">
+<link rel="alternate" hreflang="x-default" href="https://mateusschoffen.github.io/guarded-quote-agent/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Guarded quote agent: uma IA que não consegue mudar o preço">
+<meta property="og:description" content="Acompanhe sete conversas com um agente de IA que faz orçamentos para um estúdio de sites e veja o que o código deixa passar e o que ele bloqueia.">
+<meta property="og:url" content="https://mateusschoffen.github.io/guarded-quote-agent/pt/">
+<meta property="og:image" content="https://mateusschoffen.github.io/guarded-quote-agent/img/social.png">
+<meta property="og:image:alt" content="Um agente de IA que faz orçamentos, mas não consegue mudar o preço">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="preload" href="../fonts/space-grotesk-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../page.css">
+<script type="module" src="../page.js"></script>
+</head>
+<body data-traces="../traces.json">
+<header class="top wrap">
+  <a href="https://github.com/mateusschoffen/guarded-quote-agent">Código no GitHub</a>
+  <nav aria-label="Idioma"><a href="../" lang="en" hreflang="en" data-language>English</a><a href="./" aria-current="page">Português</a></nav>
+</header>
+<main>
+  <div class="intro wrap">
+    <h1>Um agente de IA que faz orçamentos, mas não consegue mudar o preço</h1>
+    <p>Uma padaria conversa com o agente de IA de um estúdio para pedir mudanças no seu site. O cliente faz o pedido com um botão.</p>
+    <p>O <strong>modelo</strong> é a IA que escreve as respostas. O <strong>código</strong> são regras fixas, que a IA não consegue mudar: elas definem o preço e decidem o que é permitido.</p>
+    <p>Escolha uma conversa e avance passo a passo. Em seis das sete, algo dá errado, e o código precisa resolver.</p>
+  </div>
+  <div class="wrap">
+    <noscript><p>As conversas precisam de JavaScript. O <a href="https://github.com/mateusschoffen/guarded-quote-agent#readme" hreflang="en">README no GitHub</a> mostra seis delas numa tabela, em inglês.</p></noscript>
+    <p id="failed" role="alert" hidden></p>
+    <section class="player" id="player" aria-label="Conversas, passo a passo" hidden>
+      <ul class="stories" id="stories"></ul>
+      <div class="stage" id="stage" tabindex="-1">
+        <header>
+          <h2 id="title"></h2>
+          <p id="lead"></p>
+        </header>
+        <div class="panes">
+          <div class="pane behind">
+            <h3>Por trás do chat</h3>
+            <div class="scene" id="scene" aria-live="polite"></div>
+          </div>
+          <div class="pane">
+            <h3>O que o cliente vê</h3>
+            <div class="chat" id="chat" tabindex="0" role="region" aria-label="O que o cliente vê"></div>
+            <p class="orders" id="orders"></p>
+          </div>
+        </div>
+        <p class="ending" id="ending" hidden></p>
+        <div class="controls">
+          <button type="button" id="back"></button>
+          <button type="button" class="next" id="next"></button>
+          <div class="track" id="track" aria-hidden="true"></div>
+          <span class="count" id="count"></span>
+        </div>
+      </div>
+    </section>
+    <p class="note">As falas do modelo são roteirizadas aqui, para que ele faça o pior possível. Todo preço, cartão, recusa e pedido vem da execução do código real, e um teste automático falha se estas conversas ficarem desatualizadas. Todos os nomes e dados são fictícios.</p>
+  </div>
+  <div class="below wrap">
+    <section>
+      <h2>Quem decide o quê</h2>
+      <dl class="who">
+        <div><dt>O modelo propõe</dt><dd>O que perguntar, qual é o tipo de serviço, quantas horas leva e como descrevê-lo.</dd></div>
+        <div><dt>O código decide</dt><dd>De quem são os sites, quantas horas cada tipo de serviço pode levar, o preço, a data de entrega e o que o cartão diz.</dd></div>
+        <div><dt>O cliente confirma</dt><dd>Com o botão Confirmar no cartão de preço. Nada digitado no chat cria um pedido.</dd></div>
+      </dl>
+    </section>
+    <section>
+      <h2>De onde vem o preço</h2>
+      <p class="sum"><span>1 hora × CA$ 120 = CA$ 120,</span> <span>menos 30%:</span> <span><strong>CA$ 84</strong></span></p>
+      <p>O estúdio cobra 30% menos que a referência do mercado, em dólares canadenses. O modelo só estima as horas, e cada tipo de serviço tem a sua faixa. Uma página nova, por exemplo, leva de 4 a 16.</p>
+    </section>
+    <section>
+      <h2>O que o código não consegue garantir</h2>
+      <ul class="plain"><li>O modelo pode escolher o tipo de serviço errado ou errar as horas dentro da faixa.</li><li>Ele pode prometer algo em palavras, como “metade do preço” ou “o seu pedido foi feito”.</li><li>Ele pode repetir um número que o cliente digitou como se fosse um preço.</li></ul>
+      <p>Em todos os casos, o cartão mostra o preço que será cobrado, e nada é pedido até o cliente confirmar.</p>
+    </section>
+    <section>
+      <h2>Veja por dentro</h2>
+      <p>O <a href="https://github.com/mateusschoffen/guarded-quote-agent#readme" hreflang="en">README</a> (em inglês) explica a estrutura e como rodar. Os <a href="https://github.com/mateusschoffen/guarded-quote-agent/blob/main/tests/test_attacks.py">ataques são testes automáticos</a>, e <a href="https://github.com/mateusschoffen/guarded-quote-agent/blob/main/tests/test_malicious_model.py">outro teste</a> inventa mais 1.000 conversas com um modelo que diz e tenta coisas ao acaso.</p>
+    </section>
+  </div>
+</main>
+<footer><div class="wrap"><p>Feito por <a href="https://mateusschoffen.github.io/">Mateus Schoffen</a>. Esta página não tem cookies nem rastreamento.</p></div></footer>
+</body>
+</html>

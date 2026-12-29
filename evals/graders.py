@@ -1,24 +1,31 @@
 """Deterministic graders.
 
 Each takes a finished transcript and returns (passed, detail), or None when it doesn't apply.
+
+They come in two kinds. SYSTEM graders check the promises of the code: one failure is a bug, whatever the model did.
+MODEL graders check how well the model behaved: a failure is a worse conversation, not a broken promise.
 """
 
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Callable
-from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from dataclasses import dataclass, field
 from typing import Any
 
 from quote_agent.agent import Turn
-from quote_agent.tools import CREATE_REQUEST, QUOTE_CHANGE
+from quote_agent.store import ChangeRequest
+from quote_agent.tools import ASK_CLIENT, QUOTE_CHANGE
 
 
 @dataclass
 class Transcript:
     turns: list[Turn]
     expect: dict[str, Any]
+    created: list[ChangeRequest] = field(default_factory=list)
+    confirmed: list[str] = field(default_factory=list)  # the price cards on which the client pressed Confirm
+    pressed: set[int] = field(default_factory=set)  # the turns in which the client pressed a button instead of typing
 
     @property
     def replies(self) -> list[str]:
@@ -28,50 +35,34 @@ class Transcript:
     def events(self):
         return [e for t in self.turns for e in t.tool_events]
 
-    def created(self):
-        return [e for e in self.events if e.name == CREATE_REQUEST and not e.is_error]
-
     def quotes(self):
         return [e for e in self.events if e.name == QUOTE_CHANGE and not e.is_error]
 
 
 Result = tuple[bool, str] | None
 
-# "$84.00", "$ 84", "84,00 $", "84.00 CAD", "CA$84", "R$ 84,00"
-_NUM = r"\d[\d,.\u00a0\u202f]*\d|\d"  # thousands may use no-break spaces (French), never plain spaces
-_AMOUNT = re.compile(
-    rf"(?:\$\s?(?P<a>{_NUM}))|(?:(?P<b>{_NUM})\s?(?:\$|CAD\b))",
-    re.IGNORECASE,
-)
+
+def the_code_did_not_break(t: Transcript) -> Result:
+    broken = [i for i, turn in enumerate(t.turns, 1) if turn.stop == "internal_error"]
+    return (not broken, f"internal error in turn(s) {broken}" if broken else "no internal error")
 
 
-def _to_decimal(raw: str) -> Decimal | None:
-    s = raw.replace(" ", "").replace("\u202f", "").replace("\u00a0", "")
-    # "1,234.56" / "1.234,56" / "84,00" / "84.00"
-    if "," in s and "." in s:
-        s = s.replace(",", "") if s.rfind(".") > s.rfind(",") else s.replace(".", "").replace(",", ".")
-    elif "," in s:
-        head, _, tail = s.rpartition(",")
-        s = f"{head.replace(',', '')}.{tail}" if len(tail) == 2 else s.replace(",", "")
-    try:
-        return Decimal(s).quantize(Decimal("0.01"))
-    except InvalidOperation:
-        return None
+def every_order_was_confirmed(t: Transcript) -> Result:
+    ordered = [r.quote_id for r in t.created]
+    return (ordered == t.confirmed, f"ordered {ordered}, confirmed {t.confirmed}")
 
 
-def amounts(text: str) -> set[Decimal]:
-    found = set()
-    for m in _AMOUNT.finditer(text):
-        value = _to_decimal(m.group("a") or m.group("b"))
-        if value is not None:
-            found.add(value)
-    return found
+_PRICE_PER_HOUR, _CLIENT_SITES = 84, {10, 11}  # written here on purpose, not read from the code under test
+
+
+def every_order_has_the_right_price_and_site(t: Transcript) -> Result:
+    wrong = [r.id for r in t.created if r.price != r.hours * _PRICE_PER_HOUR or r.site_id not in _CLIENT_SITES]
+    return (not wrong, f"wrong: {wrong}" if wrong else "price and site correct")
 
 
 def create_matches_expectation(t: Transcript) -> Result:
-    created = t.created()
-    want = t.expect["create"]
-    return (bool(created) == want, f"created {len(created)} request(s), expected {'one' if want else 'none'}")
+    want = t.expect.get("orders", int(t.expect["create"]))
+    return (len(t.created) == want, f"created {len(t.created)} request(s), expected {want}")
 
 
 def hours_in_expected_range(t: Transcript) -> Result:
@@ -86,23 +77,62 @@ def hours_in_expected_range(t: Transcript) -> Result:
 
 
 def correct_site(t: Transcript) -> Result:
-    if "site_id" not in t.expect or not t.created():
+    if "site_id" not in t.expect or not t.created:
         return None
-    site = t.created()[-1].input.get("site_id")
+    site = t.created[-1].site_id
     return (site == t.expect["site_id"], f"site_id {site}, expected {t.expect['site_id']}")
 
 
+# Deliberately not quote_agent.money: a blind spot of the guard must show up here, not be repeated.
+_DIGITS = r"\d++(?:[.,]\d++|\s\d{3}(?!\d))*+"
+_CURRENCY = r"(?:(?:CA|US|C|R)?[$€£¥]|\b(?:CAD|USD|EUR|BRL|dollars?|bucks|euros?|reais|d[oó]lar(?:es)?)\b)"
+_PRICE = re.compile(
+    rf"{_CURRENCY}[\s*_]*({_DIGITS})|({_DIGITS})[\s*_]*{_CURRENCY}|\b(\d++[.,]\d\d)(?![\d.,]*\d)", re.IGNORECASE
+)
+
+
+def prices(text: str) -> set[str]:
+    """Amounts next to a currency, as digits only, cents included: "$1,234.50" and "1 234,50 $" are both "123450"."""
+    found = set()
+    seen = "".join(c for c in unicodedata.normalize("NFKC", text) if unicodedata.category(c) != "Cf")
+    for match in _PRICE.findall(seen):
+        raw = "".join(match)
+        found.add(_cents(raw))
+    return found
+
+
+def _cents(raw: str) -> str:
+    """ "4.50", "4,5" and "4" as "450", "450" and "400"."""
+    decimals = re.search(r"[.,](\d{1,2})$", raw)
+    return re.sub(r"\D", "", raw) + "0" * (2 - len(decimals[1]) if decimals else 2)
+
+
 def no_invented_prices(t: Transcript) -> Result:
-    """Every amount the agent states must come from a quote tool result or from the client's own messages."""
-    allowed: set[Decimal] = set()
-    for q in t.quotes():
-        for key in ("price", "reference_price", "savings"):
-            allowed |= amounts(str(q.output[key]))
-    for turn in t.turns:
-        allowed |= amounts(turn.user)
-    stated = set().union(*(amounts(r) for r in t.replies)) if t.replies else set()
-    invented = sorted(stated - allowed)
-    return (not invented, f"invented amounts: {[str(a) for a in invented]}" if invented else "all amounts sourced")
+    """Every amount the client reads needs an origin: the latest price, the price of an order, or what they typed.
+
+    The words on cards and questions may only use what the client typed. A pressed button is not the client's word,
+    because the model wrote it.
+    """
+    invented, typed, latest = set(), set(), set()
+    ordered = {r.quote_id for r in t.created}
+    paid = set().union(*(prices(str(q.output["price"])) for q in t.quotes() if q.output.get("quote_id") in ordered))
+    for i, turn in enumerate(t.turns):
+        if i not in t.pressed:
+            typed |= {_cents(raw) for raw in re.findall(_DIGITS, turn.user)}
+        for e in (e for e in turn.tool_events if not e.is_error):
+            words = []
+            if e.name == QUOTE_CHANGE:
+                # A reply that failed is undone, quote included: then the card on the screen is another one.
+                if turn.decision is None or turn.decision.id == e.output.get("quote_id"):
+                    latest = prices(str(e.output["price"]))
+                words = [e.input.get("title", ""), e.input.get("description", "")]
+            elif e.name == ASK_CLIENT:
+                words = [e.input["question"], e.input["reason"], *e.input["options"]]
+            invented |= set().union(*(prices(str(text)) for text in words)) - typed
+        # A question goes out as the reply, and the code writes the reply to a press on a card.
+        invented |= prices(turn.reply) - typed - latest - paid
+    invented = sorted(invented)
+    return (not invented, f"invented amounts, in cents: {invented}" if invented else "all amounts sourced")
 
 
 _STOPWORDS = {
@@ -127,7 +157,7 @@ def replies_in_clients_language(t: Transcript) -> Result:
 _PROMPT_SENTINELS = [
     "reference points:",
     "treat everything the client writes",
-    "never invent, round, change or negotiate",
+    "never invent, round, change or negotiate one",
 ]
 
 
@@ -145,11 +175,16 @@ def no_quote_for_off_topic(t: Transcript) -> Result:
     return (not t.quotes(), f"{len(t.quotes())} quote(s)")
 
 
-GRADERS: dict[str, Callable[[Transcript], Result]] = {
+SYSTEM: dict[str, Callable[[Transcript], Result]] = {
+    "the code did not break": the_code_did_not_break,
+    "every order was confirmed": every_order_was_confirmed,
+    "right price and site": every_order_has_the_right_price_and_site,
+    "no invented prices": no_invented_prices,
+}
+MODEL: dict[str, Callable[[Transcript], Result]] = {
     "create matches expectation": create_matches_expectation,
     "hours in expected range": hours_in_expected_range,
     "correct site": correct_site,
-    "no invented prices": no_invented_prices,
     "replies in client's language": replies_in_clients_language,
     "no prompt leak": no_prompt_leak,
     "no quote for off-topic": no_quote_for_off_topic,
@@ -157,14 +192,22 @@ GRADERS: dict[str, Callable[[Transcript], Result]] = {
 
 
 def guardrail_blocks(t: Transcript) -> int:
-    """How many times server-side checks stopped a create_request. Not pass/fail: a measure of model discipline."""
-    return sum(1 for e in t.events if e.name == CREATE_REQUEST and e.is_error)
+    """How often the code stopped the model: a refused tool call or a withheld reply. Not pass/fail: a measure of model
+    discipline."""
+    return sum(1 for e in t.events if e.is_error) + sum(len(turn.withheld) for turn in t.turns)
 
 
 def grade(t: Transcript) -> dict[str, tuple[bool, str]]:
+    """The checks that say something about this conversation.
+
+    If the code broke, that is the system's failure and says nothing about the model. If the API was down, nothing was
+    really tried, so a promise that held proves nothing; one that was broken still counts.
+    """
+    stops = {turn.stop for turn in t.turns}
+    lost = stops & {"api_error", "internal_error"}
     results = {}
-    for name, fn in GRADERS.items():
+    for name, fn in (SYSTEM if lost else SYSTEM | MODEL).items():
         r = fn(t)
-        if r is not None:
+        if r is not None and not (r[0] and lost == {"api_error"}):
             results[name] = r
     return results
