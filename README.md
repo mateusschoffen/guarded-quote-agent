@@ -19,8 +19,8 @@ A bakery chats with a web studio's agent to order changes to its website. Lettin
 money can go wrong in simple ways: it is talked into a discount, or it takes a complaint for a "yes". A better prompt
 doesn't fix that. Limiting what the model is **allowed** to decide does.
 
-The **model** is the AI that writes the replies. The **code** is a set of fixed rules, written by people, that the AI
-can't change.
+The **model** is the AI that writes the replies. The **code** is a set of fixed rules that the AI can't
+change.
 
 ```mermaid
 flowchart LR
