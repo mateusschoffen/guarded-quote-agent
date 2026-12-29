@@ -39,4 +39,8 @@ jobs:
         run: |
           if [ -z "$HF_TOKEN" ]; then echo "HF_TOKEN secret not set; skipping"; exit 0; fi
           HF_USER="${HF_SPACE%%/*}"
+          # A Space reads its settings from the top of README.md. They are added here, so GitHub doesn't show them.
+          cat .github/space-header.md README.md > README.space && mv README.space README.md
+          git -c user.name=sync-space -c user.email=sync-space@users.noreply.github.com \
+            commit --quiet -m "chore: add the Space settings" README.md
           git push --force "https://${HF_USER}:${HF_TOKEN}@huggingface.co/spaces/${HF_SPACE}" HEAD:main

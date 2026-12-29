@@ -1,7 +1,7 @@
 [project]
 name = "guarded-quote-agent"
-version = "0.1.0"
-description = "A Claude agent that scopes and quotes website change requests, with pricing, identity and confirmation enforced in code, plus an eval suite."
+version = "0.2.0"
+description = "An AI agent that quotes work but can't change the price: the model proposes, the code decides, the client confirms."
 requires-python = ">=3.12"
 license = { text = "MIT" }
 authors = [{ name = "Mateus Schoffen" }]

@@ -134,5 +134,7 @@ def test_the_chat_does_not_render_formulas():
 
 def test_the_space_and_the_requirements_use_the_same_gradio():
     root = Path(app.__file__).parent
-    space = re.search(r"^sdk_version: (.+)$", (root / "README.md").read_text(encoding="utf-8"), re.M)[1]
+    space = re.search(r"^sdk_version: (.+)$", (root / ".github" / "space-header.md").read_text(encoding="utf-8"), re.M)[
+        1
+    ]
     assert f"gradio=={space}" in (root / "requirements.txt").read_text(encoding="utf-8").split()
