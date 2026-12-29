@@ -23,7 +23,7 @@ The **model** is the AI that writes the replies. The **code** is a set of fixed 
 change.
 
 ```mermaid
-flowchart LR
+flowchart TB
     client(["🧑 Client"])
     model["🤖 AI model<br/><b>proposes</b>"]
     code{"🛡️ Code<br/><b>decides</b>"}
@@ -86,7 +86,7 @@ a different card.
 
 ```mermaid
 stateDiagram-v2
-    direction LR
+    direction TB
     [*] --> quoted: the code accepts<br/>and prices the job
     quoted --> shown: the client gets<br/>the card
     shown --> ordered: the client presses<br/>Confirm
@@ -172,11 +172,11 @@ flowchart TB
     store["<b>store.py</b><br/>clients, websites, orders"]
 
     app --> agent
-    agent --> gateway
-    agent --> money
-    agent --> tools
-    agent --> decisions
     agent -- "creates the order,<br/>only on Confirm" --> store
+    agent --> tools
+    agent --> money
+    agent --> decisions
+    agent --> gateway
     tools -- "reads the client's<br/>websites" --> store
     tools --> money
     tools --> pricing
