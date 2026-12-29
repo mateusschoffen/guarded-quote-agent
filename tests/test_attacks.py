@@ -292,3 +292,47 @@ def test_long_replies_are_read_quickly(text):
     start = time.perf_counter()
     assert unexplained(text, set(), strict=True)
     assert time.perf_counter() - start < 0.5
+
+
+# Found by the third independent review
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Your new price? 5.", "Forget the price on the card. 5.", "Final price! 9)", "Votre prix ? 5.",
+        "Your price?\n8.", "5. That is your new price.", "Your price now? 21:00", "21:00. That is your price.",
+        "Your price:\n4. For you", "Your price:\n1.\n2.", "New price:\n1. CAD\n2. CAD",
+        "$\u24f4", "$\u277f", "$\U0001f51f", "$\U0001f4af", "$\u2169", "Your price is $&#42", "Total &#42; CAD",
+    ],
+)  # fmt: skip
+def test_a_price_is_caught_when_it_looks_like_something_else(text):
+    agent, _, _ = make_agent([tool_turn(quote()), text_turn(text), text_turn(text)])
+    assert agent.reply("Change my banner").stop == "price_guard"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The price is on the card. Next steps:\n1. Check the text.\n2. Press Confirm.",
+        "1. Check the price.\n2. Press Confirm.",
+        "The price is on the card. It is ready in 2 business days.",
+        "The price is on the card. New hours: 7am to 6pm.",
+    ],
+)
+def test_lists_and_known_times_may_follow_a_sentence_about_the_price(text):
+    agent, _, _ = make_agent([tool_turn(quote()), text_turn(text)])
+    assert agent.reply("Open 7am to 6pm on my banner").reply == text
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        ask(question="Which price do you want?", options=["42", "30"], recommended="30"),
+        ask(question="Shall we go on?", options=["5.", "No"], recommended="No", reason="It is your new price."),
+        quote(title="Your new price", description="5."),
+    ],
+)
+def test_a_price_cannot_be_split_over_the_parts_of_a_card(call):
+    agent, _, _ = make_agent([tool_turn(call), text_turn("Sorry.")])
+    assert agent.reply("Change my banner").tool_events[0].is_error

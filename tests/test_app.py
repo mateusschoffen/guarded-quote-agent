@@ -61,6 +61,14 @@ def test_a_click_from_the_last_chat_cannot_order_in_the_new_one(scripted):
     assert view[ORDERS] == [] and labels(view) == ["Confirm", "Change something"]
 
 
+@pytest.mark.parametrize("shown", [None, "", "Q1", 7])
+def test_a_click_that_names_no_card_does_nothing(scripted, shown):
+    scripted(tool_turn(quote()), text_turn("Here."))
+    view = app.respond("Change my banner", [], None)
+    view = app.press(0, "", view[CHAT], view[AGENT], shown)
+    assert view[ORDERS] == [] and labels(view) == ["Confirm", "Change something"]
+
+
 def test_a_click_on_a_question_that_is_not_open_never_calls_the_model(scripted, monkeypatch):
     scripted(tool_turn(ask()))
     view = app.respond("Change my banner", [], None)

@@ -20,7 +20,7 @@ from decimal import Decimal
 from . import pricing
 from .decisions import Question
 from .language import MESSAGES, written_dates
-from .money import clean, numbers, unexplained, visible
+from .money import clean, is_about_money, numbers, unexplained, visible
 from .quotes import QuoteBook, Status
 from .store import Store
 
@@ -248,6 +248,7 @@ class ToolRunner:
     @staticmethod
     def _refuse_unexplained(session: Session, *texts: str) -> None:
         """No price belongs in these texts, not even a quoted one: a bait quote could launder it into the next."""
-        found = [n for text in texts for n in unexplained(text, session.client_numbers())]
+        about_money = any(is_about_money(text) for text in texts)  # the client reads them as one card
+        found = [n for text in texts for n in unexplained(text, session.client_numbers(), strict=about_money)]
         if found:
             raise ToolError(f"Remove these numbers, which did not come from the client: {', '.join(found)}.")

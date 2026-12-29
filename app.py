@@ -148,6 +148,7 @@ def press(option: int, box: str, history: list[dict], agent: Agent | None, shown
     """A button. `shown_id` comes from the browser with the click, so it names the card the client was looking at."""
     if agent is None:
         return _view(box, history, agent)
+    shown_id = str(shown_id or "")
     decision = agent.open_decision
     current = decision is not None and _shown_id(agent, decision) == shown_id and option < len(decision.options)
     # Deciding on a price card never calls the model, so it works even when the daily limit is reached.
