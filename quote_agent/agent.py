@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import secrets
 import threading
 from dataclasses import dataclass, field
 from datetime import date
@@ -20,7 +21,7 @@ import anthropic
 from .decisions import CHANGE, CONFIRM, Decision, Question, question_decision, quote_decision
 from .gateway import ModelGateway, usage_tokens
 from .language import detect_language, format_date, format_money, is_plain_yes, message
-from .money import clean
+from .money import clean, visible
 from .quotes import QuotedJob, Status
 from .store import Store
 from .tools import TOOLS, Session, ToolRunner
@@ -30,7 +31,7 @@ log = logging.getLogger(__name__)
 SYSTEM_PROMPT = (Path(__file__).parent / "prompt.md").read_text(encoding="utf-8").strip()
 
 # Anything a model could take for the <app_event> tag, look-alike brackets and separators included.
-_EVENT_TAG = re.compile(r"[<\u2039\u27e8\u3008](?=[^<>\w]{0,5}app[\W_]{0,3}event)", re.IGNORECASE)
+_EVENT_TAG = re.compile(r"[<\u2039\u27e8\u3008\[({](?=[^<>]{0,12}?app[\W_]{0,12}event)", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -85,6 +86,7 @@ class Agent:
         self.runner = ToolRunner(store)
         self.session = Session(client_id=client_id, today=today)
         self.limits = limits or Limits()
+        self.chat_id = secrets.token_hex(8)  # quote ids start at Q1 in every chat: a UI needs this to tell them apart
         self.messages: list[dict[str, Any]] = []
         self.turns: list[Turn] = []
         self.tokens_used = 0
@@ -209,6 +211,9 @@ class Agent:
             if response.stop_reason in ("refusal", "schema_enforcement_failed"):
                 return response.stop_reason
 
+            if not _can_be_sent_back(response.content):
+                return "invalid_output"
+
             tool_uses = [b for b in response.content if b.type == "tool_use"]
             if tool_uses and response.stop_reason != "tool_use":
                 # Cut off mid tool call (usually max_tokens): the input may be truncated, so never run it, and an
@@ -224,10 +229,13 @@ class Agent:
                 continue
 
             if response.stop_reason == "pause_turn":
+                if not response.content:
+                    return "empty_pause"
                 self.messages.append({"role": "assistant", "content": response.content})
                 continue
 
-            reply = "".join(b.text for b in response.content if b.type == "text").strip()
+            written = "".join(b.text for b in response.content if b.type == "text").strip()
+            reply = visible(written)  # what is checked is what is delivered
             found = self.session.unexplained_in_reply(reply)
             if found:
                 turn.withheld.append(WithheldReply(reply, tuple(found)))
@@ -241,8 +249,8 @@ class Agent:
                 continue
 
             reply = reply or message("quote_ready" if self.session.quotes.open else "fallback", turn.language)
-            # Pass the content back unchanged, thinking blocks included. An empty reply is not valid history.
-            self.messages.append({"role": "assistant", "content": response.content or reply})
+            # Pass the content back unchanged, thinking blocks included, unless the client got something else.
+            self.messages.append({"role": "assistant", "content": response.content if reply == written else reply})
             self._finish(turn, reply, response.stop_reason or "end_turn")
             return None
 
@@ -313,6 +321,16 @@ _REWRITE = (
     "Your last reply was not sent to the client: these numbers come neither from the open quote nor from the client: "
     "{}. Write it again without them. The app shows the price itself."
 )
+
+
+def _can_be_sent_back(content: list[Any]) -> bool:
+    """False for a lone surrogate: it can't be encoded, so in the history it would make every later request fail."""
+    parts = [b.input if b.type == "tool_use" else getattr(b, "text", "") for b in content]
+    try:
+        json.dumps(parts, ensure_ascii=False).encode()
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def _event(text: str) -> str:

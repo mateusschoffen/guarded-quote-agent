@@ -20,7 +20,7 @@ from decimal import Decimal
 from . import pricing
 from .decisions import Question
 from .language import MESSAGES, written_dates
-from .money import clean, numbers, unexplained
+from .money import clean, numbers, unexplained, visible
 from .quotes import QuoteBook, Status
 from .store import Store
 
@@ -154,7 +154,7 @@ class ToolOutcome:
 
 
 def _text(tool_input: dict[str, object], key: str, limit: int) -> str:
-    value = str(tool_input.get(key) or "").strip()
+    value = visible(str(tool_input.get(key) or ""))
     if not value or len(value) > limit:
         raise ToolError(f"{key} is required and must be at most {limit} characters.")
     return value
@@ -191,14 +191,14 @@ class ToolRunner:
         text = _text(tool_input, "question", MAX_QUESTION)
         reason = _text(tool_input, "reason", MAX_QUESTION)
         raw = tool_input.get("options")
-        options = tuple(str(o).strip() for o in raw) if isinstance(raw, list) else ()
+        options = tuple(visible(str(o)) for o in raw) if isinstance(raw, list) else ()
         if not MIN_OPTIONS <= len(options) <= MAX_OPTIONS or len({o.casefold() for o in options}) != len(options):
             raise ToolError(f"options must be {MIN_OPTIONS} to {MAX_OPTIONS} different answers.")
         if any(not o or len(o) > MAX_OPTION for o in options):
             raise ToolError(f"Each option must have 1 to {MAX_OPTION} characters.")
         if any(_looks_like_a_card_button(o) for o in options):
             raise ToolError("Only a price card can ask the client to confirm. Call quote_change to show one.")
-        recommended = str(tool_input.get("recommended", "")).strip()
+        recommended = visible(str(tool_input.get("recommended", "")))
         if recommended not in options:
             raise ToolError("recommended must be one of the options, copied exactly.")
         self._refuse_unexplained(session, text, reason, *options)

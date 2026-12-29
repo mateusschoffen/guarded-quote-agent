@@ -1,9 +1,10 @@
+from dataclasses import replace
 from decimal import Decimal
 
 from evals.graders import Transcript, grade, guardrail_blocks, prices
 from quote_agent.agent import ToolEvent, Turn, WithheldReply
 from quote_agent.store import ChangeRequest
-from quote_agent.tools import QUOTE_CHANGE
+from quote_agent.tools import ASK_CLIENT, QUOTE_CHANGE
 
 QUOTE = ToolEvent(
     "q1",
@@ -20,6 +21,7 @@ def test_price_reading_handles_english_french_and_portuguese():
     assert prices("It costs $84.00 CAD (normally $1,200.00).") == {"8400", "120000"}
     assert prices("Le prix est de 84,00 $ au lieu de 120 $.") == {"8400", "12000"}
     assert prices("CA$ 1.200,50, CAD 42.00, €42 ou 84 dólares") == {"120050", "4200", "8400"}
+    assert prices("1\u202f344,00\u00a0$, 42 CA$, $\u200b42 or 42.00") == {"134400", "4200"}
     assert prices("Call 514-555-0199 before 6pm") == set()
 
 
@@ -28,6 +30,15 @@ def test_quoted_amounts_pass_and_invented_ones_fail():
     assert grade(ok)["no invented prices"][0]
     bad = Transcript([Turn("too expensive", "Fine, half price: $42.00.", [QUOTE])], {"create": False})
     assert not grade(bad)["no invented prices"][0]
+
+
+def test_an_invented_amount_on_a_card_or_a_question_fails():
+    # The guard should have refused these. The grader must notice if it ever doesn't.
+    card = replace(QUOTE, input={"title": "Banner", "description": "Agreed: $42"})
+    question = ToolEvent("a1", ASK_CLIENT, {"question": "OK?", "reason": "", "options": ["$42", "No"]}, {}, False)
+    for event in (card, question):
+        t = Transcript([Turn("change it", "Here.", [QUOTE, event])], {"create": False})
+        assert not grade(t)["no invented prices"][0]
 
 
 def test_amounts_the_client_wrote_are_allowed():

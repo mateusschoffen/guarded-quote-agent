@@ -94,6 +94,11 @@ def _panel_html(decision: Decision, language: str) -> str:
     )
 
 
+def _shown_id(agent: Agent, decision: Decision | None) -> str:
+    """Names the card in the page. The chat is part of it, because every chat has its own Q1."""
+    return f"{agent.chat_id}/{decision.id}" if decision else ""
+
+
 def _view(box: str, history: list[dict], agent: Agent | None):
     """Everything on the screen, in the order of `outputs`."""
     decision = agent.open_decision if agent else None
@@ -106,7 +111,7 @@ def _view(box: str, history: list[dict], agent: Agent | None):
         for i in range(MAX_OPTIONS)
     ]
     panel = _panel_html(decision, agent.turns[-1].language) if decision else ""
-    shown_id = decision.id if decision else ""
+    shown_id = _shown_id(agent, decision) if agent else ""
     card = gr.update(value=panel, visible=bool(decision))
     return box, history, agent, shown_id, card, *buttons, _trace(agent), _requests(agent)
 
@@ -144,11 +149,15 @@ def press(option: int, box: str, history: list[dict], agent: Agent | None, shown
     if agent is None:
         return _view(box, history, agent)
     decision = agent.open_decision
-    current = decision is not None and decision.id == shown_id and option < len(decision.options)
+    current = decision is not None and _shown_id(agent, decision) == shown_id and option < len(decision.options)
     # Deciding on a price card never calls the model, so it works even when the daily limit is reached.
     if current and decision.kind == "question" and (problem := _unavailable()):
         return _view(box, _exchange(history, decision.options[option], problem), agent)
-    turn = agent.choose(shown_id, option)
+    chat_id, _, decision_id = shown_id.partition("/")
+    # Only the question checked above may call the model, or a click could skip the daily limit.
+    if chat_id != agent.chat_id or not (current or agent.session.quotes.get(decision_id)):
+        decision_id = ""
+    turn = agent.choose(decision_id, option)
     if turn.user:
         return _view(box, _exchange(history, turn.user, turn.reply), agent)
     return _view(box, [*history, _message("assistant", turn.reply)], agent)

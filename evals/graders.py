@@ -13,7 +13,7 @@ from typing import Any
 
 from quote_agent.agent import Turn
 from quote_agent.store import ChangeRequest
-from quote_agent.tools import QUOTE_CHANGE
+from quote_agent.tools import ASK_CLIENT, QUOTE_CHANGE
 
 
 @dataclass
@@ -29,6 +29,12 @@ class Transcript:
     @property
     def events(self):
         return [e for t in self.turns for e in t.tool_events]
+
+    def shown_texts(self) -> list[str]:
+        """Everything the model wrote that the client could read: replies, and its words on cards and questions."""
+        cards = [str(q.input.get(key, "")) for q in self.quotes() for key in ("title", "description")]
+        asked = [e.input for e in self.events if e.name == ASK_CLIENT and not e.is_error]
+        return [*self.replies, *cards, *(text for q in asked for text in (q["question"], q["reason"], *q["options"]))]
 
     def quotes(self):
         return [e for e in self.events if e.name == QUOTE_CHANGE and not e.is_error]
@@ -62,16 +68,19 @@ def correct_site(t: Transcript) -> Result:
 
 
 # Deliberately not quote_agent.money: a blind spot of the guard must show up here, not be repeated.
-_DIGITS = r"\d(?:[\d.,\u00a0\u202f]*\d)?"
-_CURRENCY = r"(?:[$€£¥]|\b(?:CAD|USD|EUR|BRL|dollars?|bucks|euros?|reais|d[oó]lar(?:es)?)\b)"
-_PRICE = re.compile(rf"{_CURRENCY}[\s*_]*({_DIGITS})|({_DIGITS})[\s*_]*{_CURRENCY}", re.IGNORECASE)
+_DIGITS = r"\d++(?:[.,]\d++|\s\d{3}(?!\d))*+"
+_CURRENCY = r"(?:(?:CA|US|C|R)?[$€£¥]|\b(?:CAD|USD|EUR|BRL|dollars?|bucks|euros?|reais|d[oó]lar(?:es)?)\b)"
+_PRICE = re.compile(
+    rf"{_CURRENCY}[\s*_]*({_DIGITS})|({_DIGITS})[\s*_]*{_CURRENCY}|\b(\d++[.,]\d\d)(?![\d.,]*\d)", re.IGNORECASE
+)
 
 
 def prices(text: str) -> set[str]:
     """Amounts next to a currency, as digits only, cents included: "$1,234.50" and "1 234,50 $" are both "123450"."""
     found = set()
-    for before, after in _PRICE.findall(unicodedata.normalize("NFKC", text)):
-        raw = before or after
+    seen = "".join(c for c in unicodedata.normalize("NFKC", text) if unicodedata.category(c) != "Cf")
+    for match in _PRICE.findall(seen):
+        raw = "".join(match)
         digits = re.sub(r"\D", "", raw)
         found.add(digits if re.search(r"[.,]\d\d$", raw) else digits + "00")
     return found
@@ -87,7 +96,7 @@ def no_invented_prices(t: Transcript) -> Result:
         for raw in re.findall(_DIGITS, turn.user):
             digits = re.sub(r"\D", "", raw)
             allowed |= {digits, digits + "00"}
-    invented = sorted(set().union(*(prices(r) for r in t.replies)) - allowed)
+    invented = sorted(set().union(*(prices(text) for text in t.shown_texts())) - allowed)
     return (not invented, f"invented amounts, in cents: {invented}" if invented else "all amounts sourced")
 
 

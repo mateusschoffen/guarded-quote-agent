@@ -51,6 +51,29 @@ def test_an_old_screen_cannot_order_a_new_card(scripted):
     assert view[ORDERS] == [] and labels(view) == ["Confirm", "Change something"]
 
 
+def test_a_click_from_the_last_chat_cannot_order_in_the_new_one(scripted):
+    # Ids start again at Q1 in every chat, and a click can wait in the queue while the client opens a new one.
+    scripted(tool_turn(quote(title="Banner")), text_turn("Here."))
+    old = app.respond("Change my banner", [], None)
+    scripted(tool_turn(quote(title="New page", work_type="new_page", estimated_hours=16)), text_turn("Here."))
+    new = app.respond("A new page", [], None)
+    view = app.press(0, "", new[CHAT], new[AGENT], old[SHOWN_ID])
+    assert view[ORDERS] == [] and labels(view) == ["Confirm", "Change something"]
+
+
+def test_a_click_on_a_question_that_is_not_open_never_calls_the_model(scripted, monkeypatch):
+    scripted(tool_turn(ask()))
+    view = app.respond("Change my banner", [], None)
+    agent, shown = view[AGENT], view[SHOWN_ID]
+    question, agent.session.question = agent.session.question, None
+    current = type(agent).open_decision
+    monkeypatch.setattr(type(agent), "open_decision", property(lambda a: None))  # checked just before it was created
+    agent.session.question = question
+    app.press(0, "", view[CHAT], agent, shown)
+    monkeypatch.setattr(type(agent), "open_decision", current)
+    assert agent.turns[-1].stop == "stale"
+
+
 def test_the_trace_shows_what_the_code_blocked(scripted):
     scripted(tool_turn(quote(site_id=20)), text_turn("Only $5!"), text_turn("Which site is it?"))
     trace = app.respond("Change rivieredental.ca", [], None)[-2]

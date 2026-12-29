@@ -169,6 +169,7 @@ def written_dates(day: date) -> list[str]:
         day.isoformat(),
         *(format_date(day, lang) for lang in LANGUAGES),
         *(format_date(day, lang).rsplit(sep, 1)[0] for lang, sep in (("en", ","), ("fr", " "), ("pt", " de "))),
+        f"{_MONTHS['en'][day.month - 1][:3]} {day.day}",
     ]
 
 

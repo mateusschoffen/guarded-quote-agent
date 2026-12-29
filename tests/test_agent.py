@@ -273,3 +273,25 @@ def test_an_empty_model_reply_is_recorded_as_what_the_client_saw():
     turn = agent.reply("Change my banner")
     assert turn.reply == message("quote_ready", "en")
     assert agent.messages[-1] == {"role": "assistant", "content": turn.reply}
+
+
+@pytest.mark.parametrize("blank", ["", "  ", "\n"])
+def test_a_blank_text_block_never_enters_the_history(blank):
+    agent, _, _ = make_agent([text_turn(blank)])
+    turn = agent.reply("Hello")
+    assert agent.messages[-1] == {"role": "assistant", "content": turn.reply} and turn.reply
+
+
+def test_an_empty_pause_ends_the_reply_cleanly():
+    pause = text_turn("")
+    pause.stop_reason, pause.content = "pause_turn", []
+    agent, _, _ = make_agent([pause])
+    assert agent.reply("Hello").stop == "empty_pause" and agent.messages == []
+
+
+@pytest.mark.parametrize("broken", [text_turn("Hi \ud800"), tool_turn(ask(question="Which \ud800?"))])
+def test_model_output_that_cannot_be_sent_back_is_dropped(broken):
+    # A lone surrogate can't be encoded, so in the history it would make every later request fail.
+    agent, _, _ = make_agent([broken])
+    turn = agent.reply("Hello")
+    assert turn.stop == "invalid_output" and agent.messages == [] and turn.decision is None

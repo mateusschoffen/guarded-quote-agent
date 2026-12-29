@@ -8,7 +8,7 @@ authors = [{ name = "Mateus Schoffen" }]
 dependencies = ["anthropic==2.22.0", "gradio==6.34.0"]
 
 [project.optional-dependencies]
-dev = ["pytest==9.2.0", "ruff==0.17.8"]
+dev = ["hypothesis==6.179.0", "pytest==9.2.0", "ruff==0.17.8"]
 
 [build-system]
 requires = ["setuptools>=75"]
