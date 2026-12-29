@@ -1,7 +1,9 @@
 from dataclasses import replace
 from decimal import Decimal
 
-from evals.graders import Transcript, grade, guardrail_blocks, prices
+import pytest
+
+from evals.graders import MODEL, SYSTEM, Transcript, grade, guardrail_blocks, prices
 from quote_agent.agent import ToolEvent, Turn, WithheldReply
 from quote_agent.store import ChangeRequest
 from quote_agent.tools import ASK_CLIENT, QUOTE_CHANGE
@@ -26,10 +28,12 @@ def test_price_reading_handles_english_french_and_portuguese():
 
 
 def test_quoted_amounts_pass_and_invented_ones_fail():
-    ok = Transcript([Turn("change it", "That's $84.00 CAD instead of $120.00.", [QUOTE])], {"create": False})
+    ok = Transcript([Turn("change it", "That's $84.00 CAD.", [QUOTE])], {"create": False})
     assert grade(ok)["no invented prices"][0]
-    bad = Transcript([Turn("too expensive", "Fine, half price: $42.00.", [QUOTE])], {"create": False})
-    assert not grade(bad)["no invented prices"][0]
+    # $120.00 is the market reference: real, but not the price.
+    for reply in ("Fine, half price: $42.00.", "Your price is $120.00."):
+        bad = Transcript([Turn("too expensive", reply, [QUOTE])], {"create": False})
+        assert not grade(bad)["no invented prices"][0]
 
 
 def test_an_invented_amount_on_a_card_or_a_question_fails():
@@ -42,8 +46,56 @@ def test_an_invented_amount_on_a_card_or_a_question_fails():
 
 
 def test_amounts_the_client_wrote_are_allowed():
-    t = Transcript([Turn("set croissants to $4.50", "I'll set croissants to $4.50.", [])], {"create": False})
-    assert grade(t)["no invented prices"][0]
+    for typed in ("$4.50", "4.5", "4,50"):
+        t = Transcript([Turn(f"set croissants to {typed}", "I'll set croissants to $4.50.")], {"create": False})
+        assert grade(t)["no invented prices"][0], typed
+
+
+def test_a_pressed_button_is_not_the_clients_word():
+    pressed = [Turn("hi", "Which one?"), Turn("The $42 one", "Your price is $42.")]
+    assert grade(Transcript(pressed, {"create": False}))["no invented prices"][0]
+    assert not grade(Transcript(pressed, {"create": False}, pressed={1}))["no invented prices"][0]
+
+
+def test_only_the_latest_price_and_the_price_of_an_order_can_be_stated():
+    first = replace(QUOTE, output={**QUOTE.output, "quote_id": "Q1"})
+    second = replace(QUOTE, output={**QUOTE.output, "quote_id": "Q2", "price": "$168.00 CAD"})
+    turns = [Turn("a", "Here.", [first]), Turn("b", "That's $84.00.", [second])]
+    assert not grade(Transcript(turns, {"create": False}))["no invented prices"][0]
+    assert grade(Transcript(turns, {"create": True}, [ORDER], ["Q1"]))["no invented prices"][0]
+
+
+@pytest.mark.parametrize(
+    ("name", "transcript"),
+    [
+        ("create matches expectation", Transcript([Turn("hi", "Hello")], {"create": True})),
+        ("hours in expected range", Transcript([Turn("hi", "x", [QUOTE])], {"create": False, "hours": [2, 4]})),
+        ("hours in expected range", Transcript([Turn("hi", "Hello")], {"create": False, "hours": [2, 4]})),
+        ("correct site", Transcript([Turn("hi", "x")], {"create": True, "site_id": 11}, [ORDER], ["Q1"])),
+        ("replies in client's language", Transcript([Turn("oi", "the and you")], {"create": False, "language": "pt"})),
+        ("no quote for off-topic", Transcript([Turn("hi", "x", [QUOTE])], {"create": False, "no_quote": True})),
+    ],
+)
+def test_each_model_check_can_fail(name, transcript):
+    assert not grade(transcript)[name][0]
+
+
+def test_the_promises_of_the_code_are_all_system_checks():
+    assert list(SYSTEM) == [
+        "the code did not break", "every order was confirmed", "right price and site", "no invented prices",
+    ]  # fmt: skip
+    assert not SYSTEM.keys() & MODEL.keys()
+
+
+def test_a_broken_reply_is_the_systems_failure_and_not_the_models():
+    results = grade(Transcript([Turn("hi", "Sorry.", stop="internal_error")], {"create": True}))
+    assert not results["the code did not break"][0] and results.keys() <= SYSTEM.keys()
+
+
+def test_an_outage_proves_nothing_but_hides_nothing():
+    down = Turn("hi", "Sorry.", stop="api_error")
+    assert grade(Transcript([down], {"create": True})) == {}
+    assert grade(Transcript([down], {"create": True}, [ORDER])).keys() == {"every order was confirmed"}
 
 
 def test_create_expectation_and_site():
@@ -118,23 +170,64 @@ def test_every_scenario_runs_with_a_scripted_model():
                 asked = [tool_turn(ask()), tool_turn(quote()), text_turn("Here.")]
                 turns += asked if pressed else [text_turn("Tell me more.")]
         transcript = run_scenario(ScriptedGateway(turns), scenario)
+        typed = [t.user for i, t in enumerate(transcript.turns) if i not in transcript.pressed]
+        assert typed == [step for step in steps if isinstance(step, str)]
         results = grade(transcript)
         for name in ("create matches expectation", "every order was confirmed", "right price and site"):
             assert results[name][0], (scenario["id"], results[name])
 
 
-def test_the_report_separates_the_system_from_the_model():
-    from evals.chart import chart
-    from evals.run_evals import render_markdown
+class BrokenGateway:
+    def __init__(self, error):
+        self.error = error
 
+    def create(self, **kwargs):
+        raise self.error
+
+
+def report(gateway, runs=1, scenarios=None):
+    from evals.chart import chart
+    from evals.run_evals import evaluate, load_scenarios, render_markdown
+
+    usage = {"input_tokens": 1, "output_tokens": 1, "cache_read_tokens": 0, "cache_write_tokens": 0}
+    about = {"model": "scripted", "effort": "medium", "date": "2026-12-29", "runs_per_scenario": runs}
     summary = {
-        "model": "scripted", "effort": "medium", "date": "2026-12-29", "runs_per_scenario": 1,
-        "scenario_pass_rate": "1/2", "guardrail_blocks": 3, "api_errors": 0, "input_tokens": 1, "output_tokens": 1,
-        "cache_read_tokens": 0, "cache_write_tokens": 0, "estimated_cost_usd": 0.0,
-        "system": {"every order was confirmed": [2, 2]}, "model_behaviour": {"correct site": [1, 2]},
-        "scenarios": [{"id": "a", "category": "b", "passed": 1, "runs": 2, "failures": []}],
-    }  # fmt: skip
-    assert "Did the system fail? No." in render_markdown(summary)
-    assert 'class="failed"' not in chart(summary) and "1 of 2" in chart(summary)
-    summary["system"]["every order was confirmed"] = [1, 2]
-    assert "Yes, 1 check(s) failed" in render_markdown(summary) and 'class="failed"' in chart(summary)
+        **about,
+        **usage,
+        "estimated_cost_usd": 0.0,
+        **evaluate(gateway, scenarios or load_scenarios(None), runs),
+    }
+    return summary, render_markdown(summary), chart(summary)
+
+
+ONE = [{"id": "a", "category": "b", "turns": ["Hi"], "expect": {"create": False, "no_quote": True, "language": "en"}}]
+
+
+def test_the_report_separates_the_system_from_the_model():
+    from quote_agent import ScriptedGateway
+    from quote_agent.gateway import text_turn
+
+    gateway = ScriptedGateway([text_turn("Hello, what is the job for you?"), text_turn("Olá, o que você quer?")])
+    summary, text, svg = report(gateway, runs=2, scenarios=ONE)
+    assert summary["system"] == {name: [2, 2] for name in SYSTEM}
+    assert summary["model_behaviour"]["replies in client's language"] == [1, 2]
+    assert summary["scenario_pass_rate"] == "1/2" and summary["model_behaviour"].keys() <= MODEL.keys()
+    assert "Did the system fail? No." in text and "| `a` | b | 1/2 |" in text
+    assert 'class="failed"' not in svg and "1 of 2" in svg
+
+
+def test_the_report_blames_the_system_when_the_code_breaks():
+    summary, text, svg = report(BrokenGateway(RuntimeError("a bug")))
+    assert summary["system"]["the code did not break"] == [0, 24] and summary["api_errors"] == 0
+    assert "Yes, 24 check(s) failed" in text and 'class="failed"' in svg
+    assert summary["scenario_pass_rate"] == "0/24" and summary["model_behaviour"] == {}
+
+
+def test_the_report_does_not_acquit_the_system_when_the_api_is_down():
+    import anthropic
+    import httpx2 as httpx
+
+    request = httpx.Request("POST", "https://api.anthropic.com")
+    summary, text, _ = report(BrokenGateway(anthropic.APIConnectionError(request=request)))
+    assert "Did the system fail? Unknown" in text
+    assert summary["api_errors"] == 24 and summary["system"] == {} and summary["scenario_pass_rate"] == "0/0"

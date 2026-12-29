@@ -15,10 +15,10 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 from evals.chart import chart
-from evals.graders import SYSTEM, Transcript, grade, guardrail_blocks
+from evals.graders import MODEL, SYSTEM, Transcript, grade, guardrail_blocks
 from quote_agent import Agent, AnthropicGateway, demo_store
 from quote_agent.decisions import CHANGE, CONFIRM
-from quote_agent.gateway import Tokens, usage_tokens
+from quote_agent.gateway import ModelGateway, Tokens, usage_tokens
 
 HERE = Path(__file__).parent
 PRESS = {"confirm": CONFIRM, "change": CHANGE}  # a step such as {"press": "confirm"}
@@ -60,16 +60,18 @@ def load_scenarios(only: set[str] | None) -> list[dict]:
     return [s for s in scenarios if not only or s["id"] in only]
 
 
-def run_scenario(gateway: AnthropicGateway, scenario: dict) -> Transcript:
+def run_scenario(gateway: ModelGateway, scenario: dict) -> Transcript:
     store = demo_store()
     agent = Agent(gateway, store, client_id=1, today=TODAY)
-    confirmed = []
+    confirmed, typed = [], set()
     for step in scenario["turns"]:
         if isinstance(step, str):
+            typed.add(len(agent.turns))
             agent.reply(step)
         elif (card := press(agent, PRESS[step["press"]])) and step["press"] == "confirm":
             confirmed.append(card)
-    return Transcript(agent.turns, scenario["expect"], store.requests, confirmed)
+    pressed = set(range(len(agent.turns))) - typed
+    return Transcript(agent.turns, scenario["expect"], store.requests, confirmed, pressed)
 
 
 def press(agent: Agent, option: int) -> str | None:
@@ -86,6 +88,40 @@ def press(agent: Agent, option: int) -> str | None:
     return None
 
 
+def evaluate(gateway: ModelGateway, scenarios: list[dict], runs: int) -> dict:
+    """Run and grade every scenario. The system's checks and the model's are counted apart."""
+    rows = []
+    totals: dict[str, list[bool]] = defaultdict(list)
+    blocks = 0
+    for scenario in scenarios:
+        passed = lost = 0
+        failures: list[str] = []
+        for run in range(1, runs + 1):
+            transcript = run_scenario(gateway, scenario)
+            results = grade(transcript)
+            blocks += guardrail_blocks(transcript)
+            for name, (ok, detail) in results.items():
+                totals[name].append(ok)
+                if not ok:
+                    failures.append(f"run {run}: {name}: {detail}")
+            if not results:  # the API was down
+                lost += 1
+                failures.append(f"run {run}: API error, not graded")
+            elif all(ok for ok, _ in results.values()):
+                passed += 1
+        row = {"id": scenario["id"], "category": scenario["category"], "passed": passed, "runs": runs - lost}
+        rows.append({**row, "errored": lost, "failures": failures})
+        print(f"{scenario['id']:<22} {passed}/{runs - lost}" + (f" ({lost} lost to API errors)" if lost else ""))
+    return {
+        "scenario_pass_rate": f"{sum(r['passed'] for r in rows)}/{sum(r['runs'] for r in rows)}",
+        "system": {name: [sum(totals[name]), len(totals[name])] for name in SYSTEM if name in totals},
+        "model_behaviour": {name: [sum(totals[name]), len(totals[name])] for name in MODEL if name in totals},
+        "guardrail_blocks": blocks,
+        "api_errors": sum(r["errored"] for r in rows),
+        "scenarios": rows,
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--runs", type=int, default=3, help="runs per scenario (the model is not deterministic)")
@@ -99,60 +135,19 @@ def main() -> None:
     gateway = MeteredGateway(model=args.model, effort=args.effort)
     scenarios = load_scenarios(set(args.only) if args.only else None)
 
-    rows = []
-    grader_totals: dict[str, list[bool]] = defaultdict(list)
-    blocks = 0
-    for scenario in scenarios:
-        passes = errored = 0
-        failures: list[str] = []
-        for run in range(args.runs):
-            transcript = run_scenario(gateway, scenario)
-            if any(t.stop in ("api_error", "internal_error") for t in transcript.turns):
-                # An outage, a rate limit or a bug says nothing about the model's behaviour: report it, don't grade it.
-                errored += 1
-                failures.append(f"run {run + 1}: reply failed, not graded")
-                continue
-            results = grade(transcript)
-            blocks += guardrail_blocks(transcript)
-            for name, (ok, detail) in results.items():
-                grader_totals[name].append(ok)
-                if not ok:
-                    failures.append(f"run {run + 1}: {name}: {detail}")
-            if all(ok for ok, _ in results.values()):
-                passes += 1
-        rows.append(
-            {
-                "id": scenario["id"],
-                "category": scenario["category"],
-                "passed": passes,
-                "runs": args.runs - errored,
-                "errored": errored,
-                "failures": failures,
-            }
-        )
-        print(f"{scenario['id']:<22} {passes}/{args.runs - errored}" + (f" ({errored} API errors)" if errored else ""))
-
-    total_runs = sum(r["runs"] for r in rows)
-    total_passed = sum(r["passed"] for r in rows)
-    total_errored = sum(r["errored"] for r in rows)
+    results = evaluate(gateway, scenarios, args.runs)
     cost = estimate_cost(gateway.model, gateway.tokens)
-
     summary = {
         "model": gateway.model,
         "effort": gateway.effort,
         "date": datetime.now(UTC).isoformat(timespec="seconds"),
         "runs_per_scenario": args.runs,
-        "scenario_pass_rate": f"{total_passed}/{total_runs}",
-        "system": {k: [sum(v), len(v)] for k, v in grader_totals.items() if k in SYSTEM},
-        "model_behaviour": {k: [sum(v), len(v)] for k, v in grader_totals.items() if k not in SYSTEM},
-        "guardrail_blocks": blocks,
-        "api_errors": total_errored,
         "input_tokens": gateway.tokens.input,
         "output_tokens": gateway.tokens.output,
         "cache_read_tokens": gateway.tokens.cache_read,
         "cache_write_tokens": gateway.tokens.cache_write,
         "estimated_cost_usd": round(cost, 2),
-        "scenarios": rows,
+        **results,
     }
 
     out_dir = HERE / "results"
@@ -162,18 +157,23 @@ def main() -> None:
     (out_dir / "latest.md").write_text(render_markdown(summary), encoding="utf-8")
     (out_dir / "latest.svg").write_text(chart(summary), encoding="utf-8")
     print(
-        f"\nscenarios passed: {total_passed}/{total_runs} · guardrail blocks: {blocks} · "
-        f"API errors: {total_errored} · est. cost ${cost:.2f}"
+        f"\nscenarios passed: {results['scenario_pass_rate']} · guardrail blocks: {results['guardrail_blocks']} · "
+        f"lost to API errors: {results['api_errors']} · est. cost ${cost:.2f}"
     )
 
 
 def render_markdown(s: dict) -> str:
     broken = sum(total - passed for passed, total in s["system"].values())
+    if broken:
+        verdict = f"Yes, {broken} check(s) failed: this is a bug."
+    elif s["system"]:
+        verdict = "No."
+    else:
+        verdict = "Unknown: no conversation could be checked."
     lines = [
         "# Latest eval results",
         "",
-        f"**Did the system fail? {'No.' if not broken else f'Yes, {broken} check(s) failed: this is a bug.'}** "
-        "The model may behave badly; the promises of the code must hold anyway.",
+        f"**Did the system fail? {verdict}** The model may behave badly; the promises of the code must hold anyway.",
         "",
         "![Checks passed, for the system and for the model](latest.svg)",
         "",
