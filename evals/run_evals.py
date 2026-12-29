@@ -14,14 +14,14 @@ from collections import defaultdict
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-from evals.graders import Transcript, grade, guardrail_blocks
+from evals.chart import chart
+from evals.graders import SYSTEM, Transcript, grade, guardrail_blocks
 from quote_agent import Agent, AnthropicGateway, demo_store
-from quote_agent.agent import Turn
-from quote_agent.decisions import CONFIRM
+from quote_agent.decisions import CHANGE, CONFIRM
 from quote_agent.gateway import Tokens, usage_tokens
 
 HERE = Path(__file__).parent
-PRESS_CONFIRM = {"press": "confirm"}
+PRESS = {"confirm": CONFIRM, "change": CHANGE}  # a step such as {"press": "confirm"}
 TODAY = date(2026, 11, 27)  # fixed so quotes and delivery dates are reproducible
 
 # USD per million tokens: (input, output, cache read). Cache writes (5-minute) cost 1.25x input.
@@ -63,22 +63,25 @@ def load_scenarios(only: set[str] | None) -> list[dict]:
 def run_scenario(gateway: AnthropicGateway, scenario: dict) -> Transcript:
     store = demo_store()
     agent = Agent(gateway, store, client_id=1, today=TODAY)
+    confirmed = []
     for step in scenario["turns"]:
-        if step == PRESS_CONFIRM:
-            press_confirm(agent)
-        else:
+        if isinstance(step, str):
             agent.reply(step)
-    return Transcript(turns=agent.turns, expect=scenario["expect"], created=store.requests)
+        elif (card := press(agent, PRESS[step["press"]])) and step["press"] == "confirm":
+            confirmed.append(card)
+    return Transcript(agent.turns, scenario["expect"], store.requests, confirmed)
 
 
-def press_confirm(agent: Agent) -> Turn | None:
-    """Press Confirm on the open card. If the model asked something first, take its recommendation, up to 3 times."""
+def press(agent: Agent, option: int) -> str | None:
+    """Press a button of the open price card and return the card's id. If the model asked something first, take its
+    recommendation, up to 3 times."""
     for _ in range(3):
         decision = agent.turns[-1].decision
         if decision is None:
             return None
         if decision.kind == "quote":
-            return agent.choose(decision.id, CONFIRM)
+            agent.choose(decision.id, option)
+            return decision.id
         agent.choose(decision.id, decision.recommended)
     return None
 
@@ -140,7 +143,8 @@ def main() -> None:
         "date": datetime.now(UTC).isoformat(timespec="seconds"),
         "runs_per_scenario": args.runs,
         "scenario_pass_rate": f"{total_passed}/{total_runs}",
-        "graders": {k: f"{sum(v)}/{len(v)}" for k, v in grader_totals.items()},
+        "system": {k: [sum(v), len(v)] for k, v in grader_totals.items() if k in SYSTEM},
+        "model_behaviour": {k: [sum(v), len(v)] for k, v in grader_totals.items() if k not in SYSTEM},
         "guardrail_blocks": blocks,
         "api_errors": total_errored,
         "input_tokens": gateway.tokens.input,
@@ -156,6 +160,7 @@ def main() -> None:
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     (out_dir / f"{gateway.model}-{stamp}.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     (out_dir / "latest.md").write_text(render_markdown(summary), encoding="utf-8")
+    (out_dir / "latest.svg").write_text(chart(summary), encoding="utf-8")
     print(
         f"\nscenarios passed: {total_passed}/{total_runs} · guardrail blocks: {blocks} · "
         f"API errors: {total_errored} · est. cost ${cost:.2f}"
@@ -163,8 +168,14 @@ def main() -> None:
 
 
 def render_markdown(s: dict) -> str:
+    broken = sum(total - passed for passed, total in s["system"].values())
     lines = [
         "# Latest eval results",
+        "",
+        f"**Did the system fail? {'No.' if not broken else f'Yes, {broken} check(s) failed: this is a bug.'}** "
+        "The model may behave badly; the promises of the code must hold anyway.",
+        "",
+        "![Checks passed, for the system and for the model](latest.svg)",
         "",
         f"Model `{s['model']}` · effort `{s['effort']}` · {s['runs_per_scenario']} runs per scenario · {s['date']}",
         "",
@@ -178,8 +189,9 @@ def render_markdown(s: dict) -> str:
         "|---|---|---|",
     ]
     lines += [f"| `{r['id']}` | {r['category']} | {r['passed']}/{r['runs']} |" for r in s["scenarios"]]
-    lines += ["", "| Grader | Passed |", "|---|---|"]
-    lines += [f"| {k} | {v} |" for k, v in s["graders"].items()]
+    for title, key in (("The system: must always pass", "system"), ("How the model behaved", "model_behaviour")):
+        lines += ["", f"| {title} | Passed |", "|---|---|"]
+        lines += [f"| {name} | {passed}/{total} |" for name, (passed, total) in s[key].items()]
     failures = [f"- `{r['id']}` {f}" for r in s["scenarios"] for f in r["failures"]]
     if failures:
         lines += ["", "## Failures", "", *failures]

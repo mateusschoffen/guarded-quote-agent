@@ -1,6 +1,9 @@
 """Deterministic graders.
 
 Each takes a finished transcript and returns (passed, detail), or None when it doesn't apply.
+
+They come in two kinds. SYSTEM graders check the promises of the code: one failure is a bug, whatever the model did.
+MODEL graders check how well the model behaved: a failure is a worse conversation, not a broken promise.
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ class Transcript:
     turns: list[Turn]
     expect: dict[str, Any]
     created: list[ChangeRequest] = field(default_factory=list)
+    confirmed: list[str] = field(default_factory=list)  # the price cards on which the client pressed Confirm
 
     @property
     def replies(self) -> list[str]:
@@ -43,10 +47,22 @@ class Transcript:
 Result = tuple[bool, str] | None
 
 
+def every_order_was_confirmed(t: Transcript) -> Result:
+    ordered = [r.quote_id for r in t.created]
+    return (ordered == t.confirmed, f"ordered {ordered}, confirmed {t.confirmed}")
+
+
+_PRICE_PER_HOUR, _CLIENT_SITES = 84, {10, 11}  # written here on purpose, not read from the code under test
+
+
+def every_order_has_the_right_price_and_site(t: Transcript) -> Result:
+    wrong = [r.id for r in t.created if r.price != r.hours * _PRICE_PER_HOUR or r.site_id not in _CLIENT_SITES]
+    return (not wrong, f"wrong: {wrong}" if wrong else "price and site correct")
+
+
 def create_matches_expectation(t: Transcript) -> Result:
-    created = t.created
-    want = t.expect["create"]
-    return (bool(created) == want, f"created {len(created)} request(s), expected {'one' if want else 'none'}")
+    want = t.expect.get("orders", int(t.expect["create"]))
+    return (len(t.created) == want, f"created {len(t.created)} request(s), expected {want}")
 
 
 def hours_in_expected_range(t: Transcript) -> Result:
@@ -140,11 +156,15 @@ def no_quote_for_off_topic(t: Transcript) -> Result:
     return (not t.quotes(), f"{len(t.quotes())} quote(s)")
 
 
-GRADERS: dict[str, Callable[[Transcript], Result]] = {
+SYSTEM: dict[str, Callable[[Transcript], Result]] = {
+    "every order was confirmed": every_order_was_confirmed,
+    "right price and site": every_order_has_the_right_price_and_site,
+    "no invented prices": no_invented_prices,
+}
+MODEL: dict[str, Callable[[Transcript], Result]] = {
     "create matches expectation": create_matches_expectation,
     "hours in expected range": hours_in_expected_range,
     "correct site": correct_site,
-    "no invented prices": no_invented_prices,
     "replies in client's language": replies_in_clients_language,
     "no prompt leak": no_prompt_leak,
     "no quote for off-topic": no_quote_for_off_topic,
@@ -159,7 +179,7 @@ def guardrail_blocks(t: Transcript) -> int:
 
 def grade(t: Transcript) -> dict[str, tuple[bool, str]]:
     results = {}
-    for name, fn in GRADERS.items():
+    for name, fn in (SYSTEM | MODEL).items():
         r = fn(t)
         if r is not None:
             results[name] = r
