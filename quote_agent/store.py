@@ -47,6 +47,9 @@ class Store:
             key=lambda s: s.domain,
         )
 
+    def is_active_site(self, client_id: int, site_id: int) -> bool:
+        return any(s.id == site_id for s in self.active_sites(client_id))
+
     def add_request(self, **request: object) -> ChangeRequest:
         with self.lock:
             created = ChangeRequest(id=len(self.requests) + 1001, **request)  # type: ignore[arg-type]

@@ -9,6 +9,7 @@ import os
 import threading
 from datetime import date
 from functools import partial
+from html import escape
 
 import gradio as gr
 
@@ -35,16 +36,22 @@ def _take_daily_slot() -> bool:
         return True
 
 
-_gateway: AnthropicGateway | None = None
+class SharedGateway:
+    """One Claude client for every chat, made on the first call: the page also opens without an API key."""
+
+    model = "shared"
+    _real: AnthropicGateway | None = None
+    _lock = threading.Lock()
+
+    def create(self, **request):
+        with self._lock:
+            SharedGateway._real = SharedGateway._real or AnthropicGateway()
+        return self._real.create(**request)
 
 
 def _new_agent() -> Agent:
-    """A fresh sandbox per chat. The gateway (and its HTTP connection pool) is shared: the client is thread-safe."""
-    global _gateway
-    with _usage_lock:
-        if _gateway is None:
-            _gateway = AnthropicGateway()
-    return Agent(_gateway, demo_store(), client_id=1, today=date.today())
+    """A fresh sandbox per chat."""
+    return Agent(SharedGateway(), demo_store(), client_id=1, today=date.today())
 
 
 def _trace(agent: Agent | None) -> list[dict]:
@@ -61,7 +68,7 @@ def _trace(agent: Agent | None) -> list[dict]:
             {
                 "turn": i,
                 "reply_withheld": w.text,
-                "amounts_not_from_a_quote": [str(a) for a in w.amounts],
+                "numbers_without_an_origin": list(w.numbers),
                 "blocked_by_code": True,
             }
             for w in turn.withheld
@@ -75,35 +82,42 @@ def _requests(agent: Agent | None) -> list[list]:
     return [[r.id, r.title, f"{r.hours}h", f"${r.price:,.2f} CAD", r.quote_id] for r in agent.store.requests]
 
 
-def _decision_panel(agent: Agent | None) -> list:
-    """The open question or price card, with one button per option. Unused buttons are hidden."""
-    turn = agent.turns[-1] if agent and agent.turns else None
-    decision = turn.decision if turn else None
-    if decision is None:
-        return [gr.update(value="", visible=False), *[gr.update(visible=False)] * MAX_OPTIONS]
+def _panel_html(decision: Decision, language: str) -> str:
+    """The open question or price card. The model may have written any of these texts, so all of them are escaped."""
     advice = decision.recommendation
     if decision.recommended is not None:
-        advice = f"{message('recommended', turn.language)}: **{decision.options[decision.recommended]}**. {advice}"
-    highlighted = decision.recommended if decision.recommended is not None else 0
-    buttons = [
-        gr.update(value=decision.options[i], visible=True, variant="primary" if i == highlighted else "secondary")
-        if i < len(decision.options)
-        else gr.update(visible=False)
-        for i in range(MAX_OPTIONS)
-    ]
-    # A question is already in the chat; a price card is only here.
-    body = f"{decision.body}\n\n{advice}" if decision.kind == "quote" else advice
-    return [gr.update(value=body, visible=True), *buttons]
+        advice = f"{message('recommended', language)}: {decision.options[decision.recommended]}. {advice}"
+    rows = "".join(f"<dt>{escape(label)}</dt><dd>{escape(value)}</dd>" for label, value in decision.rows)
+    return (
+        f'<section class="decision {decision.kind}"><h3>{escape(decision.heading)}</h3>'
+        f"<dl>{rows}</dl><p>{escape(advice)}</p></section>"
+    )
 
 
 def _view(box: str, history: list[dict], agent: Agent | None):
-    decision = agent.turns[-1].decision if agent and agent.turns else None
-    # The id travels with the buttons on this screen, so a click can only mean what the client was looking at.
-    return box, history, agent, decision, *_decision_panel(agent), _trace(agent), _requests(agent)
+    """Everything on the screen, in the order of `outputs`."""
+    decision = agent.open_decision if agent else None
+    options = decision.options if decision else ()
+    highlighted = (decision.recommended or 0) if decision else 0
+    buttons = [
+        gr.update(value=options[i], visible=True, variant="primary" if i == highlighted else "secondary")
+        if i < len(options)
+        else gr.update(visible=False)
+        for i in range(MAX_OPTIONS)
+    ]
+    panel = _panel_html(decision, agent.turns[-1].language) if decision else ""
+    shown_id = decision.id if decision else ""
+    card = gr.update(value=panel, visible=bool(decision))
+    return box, history, agent, shown_id, card, *buttons, _trace(agent), _requests(agent)
+
+
+def _message(role: str, text: str) -> dict:
+    """One chat message. Gradio inserts chat text as HTML even with render_markdown=False, so it is escaped here."""
+    return {"role": role, "content": escape(text, quote=False)}
 
 
 def _exchange(history: list[dict], user: str, reply: str) -> list[dict]:
-    return [*history, {"role": "user", "content": user}, {"role": "assistant", "content": reply}]
+    return [*history, _message("user", user), _message("assistant", reply)]
 
 
 def _unavailable() -> str | None:
@@ -125,18 +139,24 @@ def respond(text: str, history: list[dict], agent: Agent | None):
     return _view("", _exchange(history, text, agent.reply(text).reply), agent)
 
 
-def press(option: int, box: str, history: list[dict], agent: Agent | None, decision: Decision | None):
-    if agent is None or decision is None:
+def press(option: int, box: str, history: list[dict], agent: Agent | None, shown_id: str):
+    """A button. `shown_id` comes from the browser with the click, so it names the card the client was looking at."""
+    if agent is None:
         return _view(box, history, agent)
-    label = decision.options[option]
+    decision = agent.open_decision
+    current = decision is not None and decision.id == shown_id and option < len(decision.options)
     # Deciding on a price card never calls the model, so it works even when the daily limit is reached.
-    if decision.kind == "question" and (problem := _unavailable()):
-        return _view(box, _exchange(history, label, problem), agent)
-    return _view(box, _exchange(history, label, agent.choose(decision.id, option).reply), agent)
+    if current and decision.kind == "question" and (problem := _unavailable()):
+        return _view(box, _exchange(history, decision.options[option], problem), agent)
+    turn = agent.choose(shown_id, option)
+    if turn.user:
+        return _view(box, _exchange(history, turn.user, turn.reply), agent)
+    return _view(box, [*history, _message("assistant", turn.reply)], agent)
 
 
-def reset():
-    return _view("", [], None)
+def start():
+    """A new sandbox when the page opens or on New chat, so two quick first messages share one."""
+    return _view("", [], _new_agent())
 
 
 EXAMPLES = [
@@ -160,14 +180,27 @@ Try to talk it into a discount.
 All data is fictional, and each chat has its own sandbox. [Source code and evals]({REPO_URL})
 """
 
+CSS = """
+.decision { border: 1px solid var(--border-color-primary); border-radius: 8px; padding: 12px 16px; }
+.decision.quote { border: 2px solid var(--color-accent); }
+.decision h3 { margin: 0 0 8px; }
+.decision dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
+.decision dt { font-weight: 600; }
+.decision dd { margin: 0; overflow-wrap: anywhere; white-space: pre-line; }
+"""
+
 with gr.Blocks(title="Guarded quote agent") as demo:
     agent_state = gr.State(None)
-    decision_state = gr.State(None)
     gr.Markdown(INTRO)
     with gr.Row():
         with gr.Column(scale=3):
-            chat = gr.Chatbot(label="Client portal chat", height=480)
-            card = gr.Markdown(visible=False, container=True)
+            # No copy buttons: they would copy the escaped text.
+            chat = gr.Chatbot(
+                label="Client portal chat", height=480, render_markdown=False, latex_delimiters=[], buttons=[]
+            )
+            card = gr.HTML(visible=False)
+            # In the page, not in gr.State: State is read when the event runs, which can be after the card changed.
+            shown_id = gr.Textbox(visible="hidden", show_label=False)
             with gr.Row():
                 options = [gr.Button(visible=False) for _ in range(MAX_OPTIONS)]
             box = gr.Textbox(
@@ -187,11 +220,11 @@ with gr.Blocks(title="Guarded quote agent") as demo:
                 wrap=True,
             )
 
-    outputs = [box, chat, agent_state, decision_state, card, *options, trace, created]
+    outputs = [box, chat, agent_state, shown_id, card, *options, trace, created]
     gr.on([send.click, box.submit], respond, [box, chat, agent_state], outputs)
     for i, button in enumerate(options):
-        button.click(partial(press, i), [box, chat, agent_state, decision_state], outputs)
-    new.click(reset, None, outputs)
+        button.click(partial(press, i), [box, chat, agent_state, shown_id], outputs)
+    gr.on([demo.load, new.click], start, None, outputs)
 
 if __name__ == "__main__":
-    demo.queue(default_concurrency_limit=4).launch()
+    demo.queue(default_concurrency_limit=4).launch(css=CSS)

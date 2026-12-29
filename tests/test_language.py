@@ -59,10 +59,10 @@ def test_money_is_written_the_way_the_language_writes_it(lang, small, large):
 
 
 def test_money_still_reads_as_the_quoted_amount():
-    from quote_agent.money import amounts
+    from quote_agent.money import numbers
 
     for lang in ("en", "fr", "pt"):
-        assert amounts(format_money(Decimal("1200.50"), lang)) == {Decimal("1200.50")}, lang
+        assert numbers(format_money(Decimal("1200.50"), lang)) == {Decimal("1200.50")}, lang
 
 
 @pytest.mark.parametrize(

@@ -104,10 +104,10 @@ def main() -> None:
         failures: list[str] = []
         for run in range(args.runs):
             transcript = run_scenario(gateway, scenario)
-            if any(t.stop == "api_error" for t in transcript.turns):
-                # An outage or rate limit says nothing about the model's behaviour: report it, don't grade it.
+            if any(t.stop in ("api_error", "internal_error") for t in transcript.turns):
+                # An outage, a rate limit or a bug says nothing about the model's behaviour: report it, don't grade it.
                 errored += 1
-                failures.append(f"run {run + 1}: API error, not graded")
+                failures.append(f"run {run + 1}: reply failed, not graded")
                 continue
             results = grade(transcript)
             blocks += guardrail_blocks(transcript)

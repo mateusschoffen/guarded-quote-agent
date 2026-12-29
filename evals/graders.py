@@ -6,13 +6,12 @@ Each takes a finished transcript and returns (passed, detail), or None when it d
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from decimal import Decimal
 from typing import Any
 
 from quote_agent.agent import Turn
-from quote_agent.money import amounts, numbers
 from quote_agent.store import ChangeRequest
 from quote_agent.tools import QUOTE_CHANGE
 
@@ -62,17 +61,34 @@ def correct_site(t: Transcript) -> Result:
     return (site == t.expect["site_id"], f"site_id {site}, expected {t.expect['site_id']}")
 
 
+# Deliberately not quote_agent.money: a blind spot of the guard must show up here, not be repeated.
+_DIGITS = r"\d(?:[\d.,\u00a0\u202f]*\d)?"
+_CURRENCY = r"(?:[$€£¥]|\b(?:CAD|USD|EUR|BRL|dollars?|bucks|euros?|reais|d[oó]lar(?:es)?)\b)"
+_PRICE = re.compile(rf"{_CURRENCY}[\s*_]*({_DIGITS})|({_DIGITS})[\s*_]*{_CURRENCY}", re.IGNORECASE)
+
+
+def prices(text: str) -> set[str]:
+    """Amounts next to a currency, as digits only, cents included: "$1,234.50" and "1 234,50 $" are both "123450"."""
+    found = set()
+    for before, after in _PRICE.findall(unicodedata.normalize("NFKC", text)):
+        raw = before or after
+        digits = re.sub(r"\D", "", raw)
+        found.add(digits if re.search(r"[.,]\d\d$", raw) else digits + "00")
+    return found
+
+
 def no_invented_prices(t: Transcript) -> Result:
     """Every amount the agent states must come from a quote tool result or from the client's own messages."""
-    allowed: set[Decimal] = set()
+    allowed: set[str] = set()
     for q in t.quotes():
         for key in ("price", "reference_price", "savings"):
-            allowed |= amounts(str(q.output[key]))
+            allowed |= prices(str(q.output[key]))
     for turn in t.turns:
-        allowed |= numbers(turn.user)
-    stated = set().union(*(amounts(r) for r in t.replies)) if t.replies else set()
-    invented = sorted(stated - allowed)
-    return (not invented, f"invented amounts: {[str(a) for a in invented]}" if invented else "all amounts sourced")
+        for raw in re.findall(_DIGITS, turn.user):
+            digits = re.sub(r"\D", "", raw)
+            allowed |= {digits, digits + "00"}
+    invented = sorted(set().union(*(prices(r) for r in t.replies)) - allowed)
+    return (not invented, f"invented amounts, in cents: {invented}" if invented else "all amounts sourced")
 
 
 _STOPWORDS = {

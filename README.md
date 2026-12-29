@@ -4,7 +4,7 @@ emoji: 🧾
 colorFrom: green
 colorTo: blue
 sdk: gradio
-sdk_version: 6.32.0
+sdk_version: 6.34.0
 app_file: app.py
 pinned: false
 license: mit
@@ -48,7 +48,8 @@ client types ─▶ Agent loop (Messages API, manual tool loop)
                                        • the hours must fit the type of work (a new page is never half an hour)
                                        • a redesign or an online store is a project: never quoted here
 
-model's reply ─▶ Price guard: an amount that comes neither from a quote nor from the client is never sent.
+model's reply ─▶ Price guard: where a reply is about money, every number in it must be the open quote's price or
+                  something the client typed. If not, the reply is never sent.
                   The model gets one chance to rewrite; then the code writes the reply.
 
 client presses Confirm ─▶ the order is created by code, exactly as the card says. No model call.
@@ -57,16 +58,21 @@ client presses Confirm ─▶ the order is created by code, exactly as the card 
                   • pressing twice creates one order
 ```
 
-What code can't guarantee: the model may pick the wrong type of work or misjudge the hours within its range, and a
-discount written in words ("half price") is not an amount the guard can read. In every case the card shows the price that
-will be charged. The evals measure those mistakes.
+What code can't guarantee, because it takes judgment to notice:
+
+- the model may pick the wrong type of work, or misjudge the hours within its range;
+- it may promise something in words ("half price", "free", "your order is placed"), or repeat a number the client typed
+  as if it were a price.
+
+In every case the card shows the price that will be charged, and nothing is ordered until the client confirms it. The
+evals measure the first kind.
 
 Other production details:
 
 - **Cost and abuse limits:** input length cap, messages per chat, model calls per reply (stops runaway tool loops)
   and a token budget per chat that counts cache and fallback attempts. The public demo adds a global daily cap.
   Prompt caching is on, since the system prompt, tools and history are resent on every step of the tool loop.
-- **Failure handling:** API errors, refusals and output that never matched the tool schema roll the exchange back
+- **Failure handling:** errors, refusals and output that never matched the tool schema roll the exchange back
   (history and session state), so the client can simply retry, and a card that was open stays open. Nothing can be
   ordered twice, because no step of a reply creates an order. A tool call cut off by `max_tokens` is never run.
   Server-side refusal fallback is enabled (`fallbacks="default"`).
@@ -126,7 +132,7 @@ quote_agent/
   quotes.py    the life of a quote: quoted, shown, ordered or closed
   decisions.py questions and price cards, as the client sees them
   pricing.py   deterministic pricing, hours per type of work, delivery dates
-  money.py     reads amounts out of free text
+  money.py     finds numbers in the model's text that have no known origin
   language.py  what the code writes itself, in the client's language (EN/FR/PT)
   gateway.py   Claude gateway and the scripted gateway used by tests
   prompt.md    system prompt

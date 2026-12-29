@@ -6,7 +6,8 @@ Every check here runs in code, not in the prompt:
 - identity: tools act for the session's client; no tool input can name another client's site
 - pricing: prices come only from pricing.quote(), and the hours must fit the type of work
 - frozen job: the site, the work and the price are fixed together under one quote id
-- no smuggled amounts: a title, a description or a question can't carry a price the code didn't compute
+- no smuggled prices: a title, a description or a question can't carry a number about money the client didn't type
+- no fake cards: a question can't have the buttons of a price card
 - one decision per reply: either one question or one quote
 """
 
@@ -18,7 +19,8 @@ from decimal import Decimal
 
 from . import pricing
 from .decisions import Question
-from .money import amounts, numbers
+from .language import MESSAGES, written_dates
+from .money import clean, numbers, unexplained
 from .quotes import QuoteBook, Status
 from .store import Store
 
@@ -102,6 +104,14 @@ TOOLS: list[dict[str, object]] = [
 ]
 
 
+_CARD_LABELS = {label.casefold() for key in ("confirm", "change") for label in MESSAGES[key].values()}
+
+
+def _looks_like_a_card_button(option: str) -> bool:
+    label = " ".join(clean(option).casefold().split())
+    return label in _CARD_LABELS or "confirm" in label  # the same stem in English, French and Portuguese
+
+
 class ToolError(ValueError):
     """A problem the model can fix or explain to the client. Sent back as an is_error tool result."""
 
@@ -118,21 +128,23 @@ class Session:
     question: Question | None = None
     questions_asked: int = 0
 
-    def known_amounts(self) -> set[Decimal]:
-        """The amounts the model may write: those of the quotes the client can act on, and the client's own numbers.
+    def client_numbers(self) -> set[Decimal]:
+        """Numbers the client typed. A pressed option doesn't count: the model wrote it."""
+        return set().union(*(numbers(text) for text in self.user_messages))
 
-        A pressed option doesn't count as the client's words: the model wrote it.
+    def unexplained_in_reply(self, reply: str) -> list[str]:
+        """Numbers in a reply that come neither from the open card (or, without one, from past orders) nor the client.
+
+        Only the price itself counts: the reference price and the savings could be passed off as the price.
         """
-        known: set[Decimal] = set()
-        for job in self.quotes.jobs.values():
-            if job.status is not Status.CLOSED:
-                known |= {job.quote.price, job.quote.reference_price, job.quote.savings}
-        for text in self.user_messages:
-            known |= numbers(text)
-        return known
-
-    def unknown_amounts(self, *texts: str) -> list[Decimal]:
-        return sorted(set().union(*(amounts(t) for t in texts)) - self.known_amounts())
+        current = self.quotes.open
+        orders = [j for j in self.quotes.jobs.values() if j.status is Status.ORDERED]
+        jobs = [current] if current else orders
+        known = self.client_numbers() | {j.quote.price for j in jobs}
+        dates = [d for j in [*jobs, *orders] for d in written_dates(j.quote.delivery_date)]
+        return unexplained(
+            reply, known, strict=current is not None, ignore=[*dates, *(f"#{j.request_id}" for j in orders)]
+        )
 
 
 @dataclass(frozen=True)
@@ -184,10 +196,12 @@ class ToolRunner:
             raise ToolError(f"options must be {MIN_OPTIONS} to {MAX_OPTIONS} different answers.")
         if any(not o or len(o) > MAX_OPTION for o in options):
             raise ToolError(f"Each option must have 1 to {MAX_OPTION} characters.")
+        if any(_looks_like_a_card_button(o) for o in options):
+            raise ToolError("Only a price card can ask the client to confirm. Call quote_change to show one.")
         recommended = str(tool_input.get("recommended", "")).strip()
         if recommended not in options:
             raise ToolError("recommended must be one of the options, copied exactly.")
-        self._refuse_unknown_amounts(session, text, reason, *options)
+        self._refuse_unexplained(session, text, reason, *options)
 
         session.quotes.close_open()  # one open decision at a time: a question replaces the card
         session.questions_asked += 1
@@ -211,7 +225,7 @@ class ToolRunner:
 
         title = _text(tool_input, "title", MAX_TITLE)
         description = _text(tool_input, "description", MAX_DESCRIPTION)
-        self._refuse_unknown_amounts(session, title, description)
+        self._refuse_unexplained(session, title, description)
         try:
             quote = pricing.quote(tool_input.get("work_type"), tool_input.get("estimated_hours"), session.today)
         except ValueError as exc:
@@ -232,8 +246,8 @@ class ToolRunner:
         return result
 
     @staticmethod
-    def _refuse_unknown_amounts(session: Session, *texts: str) -> None:
-        unknown = session.unknown_amounts(*texts)
-        if unknown:
-            listed = ", ".join(str(a) for a in unknown)
-            raise ToolError(f"Remove these amounts, which come neither from a quote nor from the client: {listed}.")
+    def _refuse_unexplained(session: Session, *texts: str) -> None:
+        """No price belongs in these texts, not even a quoted one: a bait quote could launder it into the next."""
+        found = [n for text in texts for n in unexplained(text, session.client_numbers())]
+        if found:
+            raise ToolError(f"Remove these numbers, which did not come from the client: {', '.join(found)}.")

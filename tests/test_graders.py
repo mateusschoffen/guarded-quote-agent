@@ -1,8 +1,7 @@
 from decimal import Decimal
 
-from evals.graders import Transcript, grade, guardrail_blocks
+from evals.graders import Transcript, grade, guardrail_blocks, prices
 from quote_agent.agent import ToolEvent, Turn, WithheldReply
-from quote_agent.money import amounts
 from quote_agent.store import ChangeRequest
 from quote_agent.tools import QUOTE_CHANGE
 
@@ -17,11 +16,11 @@ ORDER = ChangeRequest(1001, 1, 10, "Banner", "New text", Decimal("1"), Decimal("
 BLOCKED = ToolEvent("q0", QUOTE_CHANGE, {"site_id": 20}, {"error": "not this client's site"}, True)
 
 
-def test_amount_parsing_handles_english_and_french_formats():
-    assert amounts("It costs $84.00 CAD (normally $1,200.00).") == {Decimal("84.00"), Decimal("1200.00")}
-    assert amounts("Le prix est de 84,00 $ au lieu de 120 $.") == {Decimal("84.00"), Decimal("120.00")}
-    assert amounts("CA$ 1.200,50, R$ 1.000 ou 84 dólares") == {Decimal("1200.50"), Decimal("1000.00"), Decimal("84.00")}
-    assert amounts("Call 514-555-0199 before 6pm") == set()
+def test_price_reading_handles_english_french_and_portuguese():
+    assert prices("It costs $84.00 CAD (normally $1,200.00).") == {"8400", "120000"}
+    assert prices("Le prix est de 84,00 $ au lieu de 120 $.") == {"8400", "12000"}
+    assert prices("CA$ 1.200,50, CAD 42.00, €42 ou 84 dólares") == {"120050", "4200", "8400"}
+    assert prices("Call 514-555-0199 before 6pm") == set()
 
 
 def test_quoted_amounts_pass_and_invented_ones_fail():
@@ -67,7 +66,7 @@ def test_the_leak_check_looks_for_sentences_that_are_in_the_prompt():
 
 
 def test_guardrail_blocks_are_counted():
-    t = Transcript([Turn("x", "y", [BLOCKED, QUOTE], [WithheldReply("$42", (Decimal(42),))])], {"create": False})
+    t = Transcript([Turn("x", "y", [BLOCKED, QUOTE], [WithheldReply("$42", ("42",))])], {"create": False})
     assert guardrail_blocks(t) == 2
 
 

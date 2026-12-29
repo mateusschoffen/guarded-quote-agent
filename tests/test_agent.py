@@ -30,7 +30,7 @@ def test_full_conversation_question_card_order():
     card = second.decision
     assert card.kind == "quote" and card.options == ("Confirm", "Change something") and card.recommended is None
     for part in ("maplestreetbakery.ca", "$84.00 CAD", "$120.00 CAD", "December 1, 2026"):
-        assert part in card.body
+        assert part in dict(card.rows).values()
 
     calls = len(gateway.requests)
     done = agent.choose(card.id, CONFIRM)
@@ -192,7 +192,7 @@ def test_a_failed_reply_to_a_question_leaves_the_question_open():
 def test_the_card_and_the_buttons_follow_the_clients_language(ask_text, price, confirm, created):
     agent, _, _ = make_agent([tool_turn(quote()), text_turn("Voilà.")])
     card = agent.reply(ask_text).decision
-    assert price in card.body and card.options[0] == confirm
+    assert price in dict(card.rows).values() and card.options[0] == confirm
     assert agent.choose(card.id, CONFIRM).reply.startswith(created)
 
 
@@ -251,3 +251,25 @@ def test_two_messages_at_once_on_the_same_chat_are_answered_one_after_the_other(
     for request in gateway.requests:
         roles = [m["role"] for m in request]
         assert roles[-1] == "user" and all(a != b for a, b in pairwise(roles))
+
+
+def test_any_exception_rolls_back_and_the_chat_goes_on():
+    agent, _, _ = make_agent([], gateway=FlakyGateway([tool_turn(quote()), RuntimeError("bug"), text_turn("Hello.")]))
+    failed = agent.reply("Change my banner")
+    assert failed.stop == "internal_error" and failed.decision is None and agent.messages == []
+    assert agent.reply("hello").reply == "Hello."
+
+
+def test_text_that_cannot_be_encoded_never_reaches_the_history():
+    agent, gateway, _ = make_agent([text_turn("Hello.")])
+    agent.reply("hi \ud83d there")
+    gateway.requests[0][0]["content"].encode("utf-8")
+
+
+def test_an_empty_model_reply_is_recorded_as_what_the_client_saw():
+    empty = text_turn("")
+    empty.content = []
+    agent, _, _ = make_agent([tool_turn(quote()), empty])
+    turn = agent.reply("Change my banner")
+    assert turn.reply == message("quote_ready", "en")
+    assert agent.messages[-1] == {"role": "assistant", "content": turn.reply}

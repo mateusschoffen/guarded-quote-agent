@@ -72,14 +72,15 @@ MESSAGES: dict[str, dict[str, str]] = {
         "pt": "Seu pedido nº {number} foi criado: {price}, entrega estimada em {delivery}. Você pode acompanhá-lo "
         'em "Meus pedidos".',
     },
-    "card": {
-        "en": "**{title}**\n\n{description}\n\n- Website: {site}\n- Price: **{price}** (reference {reference}, you "
-        "save {savings})\n- Estimated delivery: {delivery}",
-        "fr": "**{title}**\n\n{description}\n\n- Site : {site}\n- Prix : **{price}** (référence {reference}, vous "
-        "économisez {savings})\n- Livraison estimée : {delivery}",
-        "pt": "**{title}**\n\n{description}\n\n- Site: {site}\n- Preço: **{price}** (referência {reference}, você "
-        "economiza {savings})\n- Entrega estimada: {delivery}",
-    },
+    "card": {"en": "Price card", "fr": "Carte de devis", "pt": "Cartão de orçamento"},
+    "question": {"en": "Question", "fr": "Question", "pt": "Pergunta"},
+    "work": {"en": "Work", "fr": "Travail", "pt": "Serviço"},
+    "details": {"en": "Details", "fr": "Détails", "pt": "Detalhes"},
+    "site": {"en": "Website", "fr": "Site", "pt": "Site"},
+    "price": {"en": "Price", "fr": "Prix", "pt": "Preço"},
+    "reference": {"en": "Reference price", "fr": "Prix de référence", "pt": "Preço de referência"},
+    "savings": {"en": "You save", "fr": "Vous économisez", "pt": "Você economiza"},
+    "delivery": {"en": "Estimated delivery", "fr": "Livraison estimée", "pt": "Entrega estimada"},
     "card_advice": {
         "en": "Check the website and the text above. If they are right, confirm; if not, ask for a change.",
         "fr": "Vérifiez le site et le texte ci-dessus. S'ils sont corrects, confirmez ; sinon, demandez un changement.",
@@ -160,6 +161,15 @@ def format_money(value: Decimal, lang: str) -> str:
     if lang == "pt":
         return "CA$ " + digits.translate(str.maketrans(",.", ".,"))
     return money(value)
+
+
+def written_dates(day: date) -> list[str]:
+    """The ways a reply may write a date."""
+    return [
+        day.isoformat(),
+        *(format_date(day, lang) for lang in LANGUAGES),
+        *(format_date(day, lang).rsplit(sep, 1)[0] for lang, sep in (("en", ","), ("fr", " "), ("pt", " de "))),
+    ]
 
 
 def format_date(day: date, lang: str) -> str:

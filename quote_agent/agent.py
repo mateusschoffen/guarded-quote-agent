@@ -12,7 +12,6 @@ import re
 import threading
 from dataclasses import dataclass, field
 from datetime import date
-from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +20,7 @@ import anthropic
 from .decisions import CHANGE, CONFIRM, Decision, Question, question_decision, quote_decision
 from .gateway import ModelGateway, usage_tokens
 from .language import detect_language, format_date, format_money, is_plain_yes, message
+from .money import clean
 from .quotes import QuotedJob, Status
 from .store import Store
 from .tools import TOOLS, Session, ToolRunner
@@ -29,7 +29,8 @@ log = logging.getLogger(__name__)
 
 SYSTEM_PROMPT = (Path(__file__).parent / "prompt.md").read_text(encoding="utf-8").strip()
 
-_EVENT_TAG = re.compile(r"<(\s*/?\s*app_event)", re.IGNORECASE)
+# Anything a model could take for the <app_event> tag, look-alike brackets and separators included.
+_EVENT_TAG = re.compile(r"[<\u2039\u27e8\u3008](?=[^<>\w]{0,5}app[\W_]{0,3}event)", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -51,10 +52,10 @@ class ToolEvent:
 
 @dataclass(frozen=True)
 class WithheldReply:
-    """A reply the client never saw, because it stated amounts the code didn't compute."""
+    """A reply the client never saw, because it stated numbers with no known origin."""
 
     text: str
-    amounts: tuple[Decimal, ...]
+    numbers: tuple[str, ...]
 
 
 @dataclass
@@ -95,6 +96,10 @@ class Agent:
         with self._acting:
             return self._reply(user_text)
 
+    @property
+    def open_decision(self) -> Decision | None:
+        return self._open_decision(self._language())
+
     def choose(self, decision_id: str, option: int) -> Turn:
         """Act on a button. `decision_id` ties the click to what was on the screen, so a stale one does nothing."""
         with self._acting:
@@ -115,6 +120,9 @@ class Agent:
         """The only place where an order is created. The job and the price were frozen when the card was made."""
         event = None
         if job.status is Status.SHOWN:
+            if job.site_id is not None and not self.store.is_active_site(self.session.client_id, job.site_id):
+                self.session.quotes.close_open()  # deactivated since the card was made
+                return self._code_turn("", "stale", "stale")
             request = self.store.add_request(
                 client_id=self.session.client_id,
                 site_id=job.site_id,
@@ -147,7 +155,7 @@ class Agent:
         return turn
 
     def _reply(self, user_text: str, typed: bool = True) -> Turn:
-        text = user_text.strip()
+        text = user_text.encode("utf-8", "replace").decode("utf-8").strip()  # no lone surrogates in the history
         if not text:
             return self._code_turn(text, "empty", "empty_input")
         if len(text) > self.limits.max_input_chars:
@@ -158,7 +166,9 @@ class Agent:
             return self._code_turn(text, "token_limit", "token_limit")
 
         # The client can't pass typed text off as a message from the app.
-        content = _EVENT_TAG.sub(r"&lt;\1", text)
+        content = text
+        if _EVENT_TAG.search(clean(text)):
+            content = _EVENT_TAG.sub("&lt;", clean(text))
         if self.session.quotes.open and is_plain_yes(text):
             self.session.client_turns += 1
             turn = self._code_turn(text, "press_confirm", "press_confirm")
@@ -180,30 +190,37 @@ class Agent:
         turn = Turn(user=text, reply="", language=self._language())
         self.turns.append(turn)
 
-        for _ in range(self.limits.max_model_calls_per_reply):
-            try:
-                response = self.gateway.create(system=SYSTEM_PROMPT, tools=TOOLS, messages=self.messages)
-            except anthropic.APIError:
-                log.exception("model call failed")
-                return self._abort(turn, checkpoint, "api_error")
+        try:
+            failure = self._converse(turn)
+        except anthropic.APIError:
+            log.exception("model call failed")
+            failure = "api_error"
+        except Exception:  # whatever broke, a half-made exchange must not stay behind
+            log.exception("reply failed")
+            failure = "internal_error"
+        return self._abort(turn, checkpoint, failure) if failure else turn
 
+    def _converse(self, turn: Turn) -> str | None:
+        """Call the model until it has a reply or a question. Returns why it failed, or None when the turn is done."""
+        for _ in range(self.limits.max_model_calls_per_reply):
+            response = self.gateway.create(system=SYSTEM_PROMPT, tools=TOOLS, messages=self.messages)
             self.tokens_used += usage_tokens(response.usage).total
 
             if response.stop_reason in ("refusal", "schema_enforcement_failed"):
-                return self._abort(turn, checkpoint, response.stop_reason)
+                return response.stop_reason
 
             tool_uses = [b for b in response.content if b.type == "tool_use"]
             if tool_uses and response.stop_reason != "tool_use":
                 # Cut off mid tool call (usually max_tokens): the input may be truncated, so never run it, and an
                 # unanswered tool_use would make every later request invalid.
-                return self._abort(turn, checkpoint, response.stop_reason or "incomplete_tool_call")
+                return response.stop_reason or "incomplete_tool_call"
 
             if response.stop_reason == "tool_use":
                 self._run_tools(turn, response.content, tool_uses)
                 if self.session.question:  # the question is the reply: wait for the client
                     turn.reply = self.session.question.text
                     turn.decision = self._open_decision(turn.language)
-                    return turn
+                    return None
                 continue
 
             if response.stop_reason == "pause_turn":
@@ -211,23 +228,25 @@ class Agent:
                 continue
 
             reply = "".join(b.text for b in response.content if b.type == "text").strip()
-            unknown = self.session.unknown_amounts(reply)
-            if unknown:
-                turn.withheld.append(WithheldReply(reply, tuple(unknown)))
+            found = self.session.unexplained_in_reply(reply)
+            if found:
+                turn.withheld.append(WithheldReply(reply, tuple(found)))
                 if len(turn.withheld) > 1:  # it already had its second chance
                     reply = message("quote_ready" if self.session.quotes.open else "no_price_yet", turn.language)
                     self.messages.append({"role": "assistant", "content": reply})
-                    return self._finish(turn, reply, "price_guard")
+                    self._finish(turn, reply, "price_guard")
+                    return None
                 self.messages.append({"role": "assistant", "content": response.content})
-                self.messages.append({"role": "user", "content": _event(_REWRITE.format(_listed(unknown)))})
+                self.messages.append({"role": "user", "content": _event(_REWRITE.format(", ".join(found)))})
                 continue
 
-            # Pass the content back unchanged, thinking blocks included.
-            self.messages.append({"role": "assistant", "content": response.content})
-            default = "quote_ready" if self.session.quotes.open else "fallback"
-            return self._finish(turn, reply or message(default, turn.language), response.stop_reason or "end_turn")
+            reply = reply or message("quote_ready" if self.session.quotes.open else "fallback", turn.language)
+            # Pass the content back unchanged, thinking blocks included. An empty reply is not valid history.
+            self.messages.append({"role": "assistant", "content": response.content or reply})
+            self._finish(turn, reply, response.stop_reason or "end_turn")
+            return None
 
-        return self._abort(turn, checkpoint, "too_many_steps")
+        return "too_many_steps"
 
     def _run_tools(self, turn: Turn, content: list[Any], tool_uses: list[Any]) -> None:
         self.messages.append({"role": "assistant", "content": content})
@@ -247,12 +266,11 @@ class Agent:
         # All results of one assistant turn go back in a single user message.
         self.messages.append({"role": "user", "content": results})
 
-    def _finish(self, turn: Turn, reply: str, stop: str) -> Turn:
+    def _finish(self, turn: Turn, reply: str, stop: str) -> None:
         """Deliver a reply. A new quote becomes orderable here, and only here: its card goes out with the reply."""
         self.session.quotes.mark_shown()
         turn.reply, turn.stop = reply, stop
         turn.decision = self._open_decision(turn.language)
-        return turn
 
     def _abort(self, turn: Turn, checkpoint: _Checkpoint, reason: str) -> Turn:
         """End a reply that failed midway: drop the exchange, from the model's history and the session state alike.
@@ -279,7 +297,7 @@ class Agent:
 
     def _open_decision(self, lang: str) -> Decision | None:
         if self.session.question:
-            return question_decision(self.session.question)
+            return question_decision(self.session.question, lang)
         job = self.session.quotes.open
         return quote_decision(job, lang) if job else None
 
@@ -292,13 +310,9 @@ class Agent:
 
 
 _REWRITE = (
-    "Your last reply was not sent to the client: it states amounts that come neither from an open quote nor from the "
-    "client ({}). Write it again without them. The app shows the price itself."
+    "Your last reply was not sent to the client: these numbers come neither from the open quote nor from the client: "
+    "{}. Write it again without them. The app shows the price itself."
 )
-
-
-def _listed(values: list[Decimal]) -> str:
-    return ", ".join(str(v) for v in values)
 
 
 def _event(text: str) -> str:
