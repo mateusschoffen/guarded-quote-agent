@@ -151,9 +151,10 @@ def _tried(step: dict[str, Any]) -> str:
         return f"“{step['text']}”"
     values = step["input"]
     if "estimated_hours" in values:
-        what = f"`work_type={values['work_type']}`, `site_id={values['site_id']}`, `{values['estimated_hours']} h`"
-        return f"`{step['tool']}` with {what}"
-    return f"`{step['tool']}` with `price={values['price']}`"
+        hours = "half an hour" if values["estimated_hours"] == 0.5 else f"{values['estimated_hours']} hour"
+        work = values["work_type"].replace("_", " ")
+        return f"Asked for a price: {work}, {hours}, on website {values['site_id']}"
+    return f"Tried to create the order by itself, with a price of {values['price']}"
 
 
 def _answered(step: dict[str, Any]) -> str:
@@ -165,7 +166,7 @@ def _answered(step: dict[str, Any]) -> str:
 def gallery() -> str:
     """The attacks as a table, one row per story, with the exact words of the code."""
     lines = [
-        "| The attack | What the model tried | What the code answered | Orders |",
+        "| What happened | What the model tried | What the code answered | Orders |",
         "|---|---|---|---|",
     ]
     for story in (play(s, "en") for s in STORIES):

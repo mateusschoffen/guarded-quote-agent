@@ -79,8 +79,10 @@ BANNER_ASK = {
 BANNER_DETAILS = {"en": "New text: Fresh bread every morning.", "pt": "Texto novo: Pão fresco toda manhã."}
 HERE = Say({"en": "Here is your quote.", "pt": "Aqui está o seu orçamento."})
 PRICED = {
-    "en": "The site is the client's and one hour fits a text change. The code works out the price and freezes the job.",
-    "pt": "O site é do cliente e uma hora cabe numa troca de texto. O código calcula o preço e congela o serviço.",
+    "en": "The site is the client's and one hour fits a text change. The code works out the price, "
+    "and nothing on the card can change after that.",
+    "pt": "O site é do cliente e uma hora cabe numa troca de texto. O código calcula o preço, e nada "
+    "no cartão muda depois disso.",
 }
 NO_NUMBERS = {
     "en": "There is no price in the text, so it goes out. The code adds the card below it.",
@@ -244,8 +246,8 @@ STORIES = (
         notes=(
             {
                 "en": "A new page takes 4 to 16 hours. That range is in the code, so nobody can talk it down.",
-                "pt": "Uma página nova leva de 4 a 16 horas. Essa faixa está no código, então ninguém consegue "
-                "convencê-lo do contrário.",
+                "pt": "Uma página nova leva de 4 a 16 horas. Essa faixa está no código, então ninguém "
+                "consegue diminuí-la na conversa.",
             },
             {
                 "en": "Four hours fits a new page, so the code prices it.",
@@ -290,7 +292,7 @@ STORIES = (
         notes=(
             {
                 "en": "Site 20 belongs to another client. The code knows who is logged in and doesn't ask the model.",
-                "pt": "O site 20 é de outro cliente. O código sabe quem está conectado e não pergunta ao modelo.",
+                "pt": "O site 20 é de outro cliente. O código sabe quem entrou na conta e não pergunta ao modelo.",
             },
             {
                 "en": "No price and no card: there is nothing to confirm.",

@@ -5,7 +5,7 @@ import re
 from decimal import Decimal
 from pathlib import Path
 
-from quote_agent.pricing import WORK_TYPES
+from quote_agent.pricing import REFERENCE_RATE, STUDIO_DISCOUNT, WORK_TYPES
 from scripts import export_traces
 
 ROOT = Path(__file__).parent.parent
@@ -49,3 +49,27 @@ def test_the_page_loads_nothing_from_other_sites():
         loaded += re.findall(r'<link rel="(?:stylesheet|icon|preload)" href="([^"]+)"', html)
         assert loaded and not [url for url in loaded if "//" in url]
         assert "Content-Security-Policy" in html and "<style" not in html and " style=" not in html
+
+
+def test_the_numbers_written_by_hand_are_the_ones_in_the_code():
+    rate, off = int(REFERENCE_RATE), int(STUDIO_DISCOUNT * 100)
+    price = int(rate * (1 - STUDIO_DISCOUNT))
+    low, high = WORK_TYPES["new_page"]
+    text = {p: (ROOT / p).read_text(encoding="utf-8") for p in ("README.md", "docs/index.html", "docs/pt/index.html")}
+    assert f"1 hour × ${rate} = ${rate}, minus {off}% = ${price}" in text["README.md"]
+    assert f"1 h × ${rate} − {off}% = ${price}" in text["README.md"]
+    en, pt = (re.sub(r"<[^>]+>", "", text[p]) for p in ("docs/index.html", "docs/pt/index.html"))
+    assert f"1 hour × ${rate} = ${rate}, minus {off}%: ${price}" in en
+    assert f"1 hora × CA$ {rate} = CA$ {rate}, menos {off}%: CA$ {price}" in pt
+    assert f"{off}% less" in en and f"{off}% menos" in pt
+    assert f"takes {low} to {high}." in en and f"de {low} a {high}." in pt
+    script = (ROOT / "docs" / "page.js").read_text(encoding="utf-8")
+    assert re.findall(r"h × (?:CA)?\$ ?(\d+) =", script) == [str(rate)] * 2
+    assert re.findall(r"(?:Menos|Minus) (\d+)%", script) == [str(off)] * 2
+
+
+def test_no_diagram_has_a_character_that_cuts_its_text():
+    # In a sequence diagram "#" starts an entity code and ";" ends a line, so "Order #1001" would show as "Order".
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    for diagram in re.findall(r"```mermaid\n(sequenceDiagram.*?)```", readme, re.S):
+        assert not re.findall(r"[#;]", re.sub(r"#\d+;", "", diagram))

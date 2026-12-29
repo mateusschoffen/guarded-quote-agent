@@ -1,11 +1,14 @@
 // Steps through the recorded stories in traces.json. All text is set with textContent, never as HTML.
 const pt = document.documentElement.lang.startsWith("pt");
 
+// "$1,344.00 CAD", as the code tells the model, written as on the Portuguese cards: "CA$ 1.344,00".
+const cad = (price) => `CA$ ${price.replace(/[^\d.,]/g, "").replace(/[.,]/g, (c) => (c === "." ? "," : "."))}`;
+
 const T = pt
   ? {
       step: (i, n) => `Passo ${i} de ${n}`,
       back: "Voltar", next: "Avançar", nextStory: "Próxima história",
-      types: "O cliente digita", presses: "O cliente aperta", pressesOld: "O cliente aperta, no primeiro cartão,",
+      types: "O cliente digita", presses: "O cliente aperta", pressesOld: "No primeiro cartão, já substituído, o cliente aperta",
       toModel: "A mensagem vai para o modelo.",
       writes: "O modelo escreve",
       tools: {
@@ -19,7 +22,7 @@ const T = pt
       site: (id) => `número ${id}`,
       allowed: "Permitido", blocked: "Bloqueado", sent: "Enviado", held: "Retido",
       ordered: "Pedido criado", closed: "Cartão fechado", nothing: "Nada pedido",
-      sum: (r) => `${String(r.estimated_hours).replace(".", ",")} h × $120 = ${r.reference_price}. Menos 30%: ${r.price}.`,
+      sum: (r) => `${String(r.estimated_hours).replace(".", ",")} h × CA$ 120 = ${cad(r.reference_price)}. Menos 30%: ${cad(r.price)}.`,
       code: {
         ordered: "O código cria o pedido exatamente como está no cartão. O modelo nem é chamado.",
         changed: "O código fecha o cartão. O modelo nem é chamado.",
@@ -33,7 +36,7 @@ const T = pt
   : {
       step: (i, n) => `Step ${i} of ${n}`,
       back: "Back", next: "Next", nextStory: "Next story",
-      types: "The client types", presses: "The client presses", pressesOld: "On the first card, the client presses",
+      types: "The client types", presses: "The client presses", pressesOld: "On the first card, already replaced, the client presses",
       toModel: "The message goes to the model.",
       writes: "The model writes",
       tools: {
@@ -195,6 +198,9 @@ function go(step) {
   const inCard = $("chat").contains(document.activeElement);
   draw();
   if (innerWidth < 768) document.querySelector(".behind").scrollIntoView({ block: "nearest" });
+  // The bar with the buttons stays in view, so the code's answer must not end up behind it.
+  const hidden = $("scene").lastElementChild.getBoundingClientRect().bottom + 16 - $("back").parentElement.getBoundingClientRect().top;
+  if (hidden > 0) scrollBy({ top: hidden });
   if (inCard || (document.activeElement === document.body && at === 0)) $("next").focus({ preventScroll: true });
 }
 

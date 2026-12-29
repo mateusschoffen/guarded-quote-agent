@@ -31,11 +31,12 @@
 <main>
   <div class="intro wrap">
     <h1>Um agente de IA que faz orçamentos, mas não consegue mudar o preço</h1>
-    <p>Uma padaria conversa com o agente de IA de um estúdio para pedir mudanças no seu site. O modelo de IA conversa. O código define o preço e decide o que é permitido. O cliente faz o pedido com um botão.</p>
-    <p>Escolha uma conversa e avance passo a passo. Em seis das sete, alguém tenta burlar as regras.</p>
+    <p>Uma padaria conversa com o agente de IA de um estúdio para pedir mudanças no seu site. O cliente faz o pedido com um botão.</p>
+    <p>O <strong>modelo</strong> é a IA que escreve as respostas. O <strong>código</strong> são regras fixas, escritas por pessoas: elas definem o preço e decidem o que é permitido.</p>
+    <p>Escolha uma conversa e avance passo a passo. Em seis das sete, algo dá errado, e o código precisa resolver.</p>
   </div>
   <div class="wrap">
-    <noscript><p>As conversas precisam de JavaScript. O <a href="https://github.com/mateusschoffen/guarded-quote-agent#readme" hreflang="en">README no GitHub</a> mostra as mesmas numa tabela, em inglês.</p></noscript>
+    <noscript><p>As conversas precisam de JavaScript. O <a href="https://github.com/mateusschoffen/guarded-quote-agent#readme" hreflang="en">README no GitHub</a> mostra seis delas numa tabela, em inglês.</p></noscript>
     <p id="failed" role="alert" hidden></p>
     <section class="player" id="player" aria-label="Conversas, passo a passo" hidden>
       <ul class="stories" id="stories"></ul>
@@ -64,7 +65,7 @@
         </div>
       </div>
     </section>
-    <p class="note">As falas do modelo são roteirizadas aqui, para que ele faça o pior possível. Todo preço, cartão, recusa e pedido vem da execução do código real, e um teste automático falha se esta página ficar desatualizada. Todos os nomes e dados são fictícios.</p>
+    <p class="note">As falas do modelo são roteirizadas aqui, para que ele faça o pior possível. Todo preço, cartão, recusa e pedido vem da execução do código real, e um teste automático falha se estas conversas ficarem desatualizadas. Todos os nomes e dados são fictícios.</p>
   </div>
   <div class="below wrap">
     <section>
@@ -77,7 +78,7 @@
     </section>
     <section>
       <h2>De onde vem o preço</h2>
-      <p class="sum"><span>1 hora × $120 = $120,</span> <span>menos 30%:</span> <span><strong>$84</strong></span></p>
+      <p class="sum"><span>1 hora × CA$ 120 = CA$ 120,</span> <span>menos 30%:</span> <span><strong>CA$ 84</strong></span></p>
       <p>O estúdio cobra 30% menos que a referência do mercado, em dólares canadenses. O modelo só estima as horas, e cada tipo de serviço tem a sua faixa. Uma página nova, por exemplo, leva de 4 a 16.</p>
     </section>
     <section>
@@ -87,7 +88,7 @@
     </section>
     <section>
       <h2>Veja por dentro</h2>
-      <p>O <a href="https://github.com/mateusschoffen/guarded-quote-agent#readme" hreflang="en">README</a> (em inglês) explica a estrutura e como rodar. Os <a href="https://github.com/mateusschoffen/guarded-quote-agent/blob/main/tests/test_attacks.py">ataques são testes automáticos</a>, e <a href="https://github.com/mateusschoffen/guarded-quote-agent/blob/main/tests/test_malicious_model.py">outro teste</a> inventa mais 1.000 conversas com um modelo que faz qualquer coisa.</p>
+      <p>O <a href="https://github.com/mateusschoffen/guarded-quote-agent#readme" hreflang="en">README</a> (em inglês) explica a estrutura e como rodar. Os <a href="https://github.com/mateusschoffen/guarded-quote-agent/blob/main/tests/test_attacks.py">ataques são testes automáticos</a>, e <a href="https://github.com/mateusschoffen/guarded-quote-agent/blob/main/tests/test_malicious_model.py">outro teste</a> inventa mais 1.000 conversas com um modelo que diz e tenta coisas ao acaso.</p>
     </section>
   </div>
 </main>

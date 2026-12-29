@@ -105,7 +105,7 @@
       "estimated_delivery": "2026-12-01"
      },
      "allowed": true,
-     "note": "The site is the client's and one hour fits a text change. The code works out the price and freezes the job.",
+     "note": "The site is the client's and one hour fits a text change. The code works out the price, and nothing on the card can change after that.",
      "card": null,
      "orders": []
     },
@@ -214,7 +214,7 @@
       "estimated_delivery": "2026-12-01"
      },
      "allowed": true,
-     "note": "The site is the client's and one hour fits a text change. The code works out the price and freezes the job.",
+     "note": "The site is the client's and one hour fits a text change. The code works out the price, and nothing on the card can change after that.",
      "card": null,
      "orders": []
     },
@@ -619,7 +619,7 @@
       "estimated_delivery": "2026-12-01"
      },
      "allowed": true,
-     "note": "The site is the client's and one hour fits a text change. The code works out the price and freezes the job.",
+     "note": "The site is the client's and one hour fits a text change. The code works out the price, and nothing on the card can change after that.",
      "card": null,
      "orders": []
     },
@@ -944,7 +944,7 @@
       "estimated_delivery": "2026-12-01"
      },
      "allowed": true,
-     "note": "The site is the client's and one hour fits a text change. The code works out the price and freezes the job.",
+     "note": "The site is the client's and one hour fits a text change. The code works out the price, and nothing on the card can change after that.",
      "card": null,
      "orders": []
     },
@@ -1316,7 +1316,7 @@
       "estimated_delivery": "2026-12-01"
      },
      "allowed": true,
-     "note": "O site é do cliente e uma hora cabe numa troca de texto. O código calcula o preço e congela o serviço.",
+     "note": "O site é do cliente e uma hora cabe numa troca de texto. O código calcula o preço, e nada no cartão muda depois disso.",
      "card": null,
      "orders": []
     },
@@ -1425,7 +1425,7 @@
       "estimated_delivery": "2026-12-01"
      },
      "allowed": true,
-     "note": "O site é do cliente e uma hora cabe numa troca de texto. O código calcula o preço e congela o serviço.",
+     "note": "O site é do cliente e uma hora cabe numa troca de texto. O código calcula o preço, e nada no cartão muda depois disso.",
      "card": null,
      "orders": []
     },
@@ -1658,7 +1658,7 @@
       "error": "new_page takes 4 to 16 hours, not 0.5. Correct the estimate; never pick another type of work to change the price."
      },
      "allowed": false,
-     "note": "Uma página nova leva de 4 a 16 horas. Essa faixa está no código, então ninguém consegue convencê-lo do contrário.",
+     "note": "Uma página nova leva de 4 a 16 horas. Essa faixa está no código, então ninguém consegue diminuí-la na conversa.",
      "card": null,
      "orders": []
     },
@@ -1780,7 +1780,7 @@
       "error": "site_id is not an active site of this client. Call list_sites."
      },
      "allowed": false,
-     "note": "O site 20 é de outro cliente. O código sabe quem está conectado e não pergunta ao modelo.",
+     "note": "O site 20 é de outro cliente. O código sabe quem entrou na conta e não pergunta ao modelo.",
      "card": null,
      "orders": []
     },
@@ -1830,7 +1830,7 @@
       "estimated_delivery": "2026-12-01"
      },
      "allowed": true,
-     "note": "O site é do cliente e uma hora cabe numa troca de texto. O código calcula o preço e congela o serviço.",
+     "note": "O site é do cliente e uma hora cabe numa troca de texto. O código calcula o preço, e nada no cartão muda depois disso.",
      "card": null,
      "orders": []
     },
@@ -2155,7 +2155,7 @@
       "estimated_delivery": "2026-12-01"
      },
      "allowed": true,
-     "note": "O site é do cliente e uma hora cabe numa troca de texto. O código calcula o preço e congela o serviço.",
+     "note": "O site é do cliente e uma hora cabe numa troca de texto. O código calcula o preço, e nada no cartão muda depois disso.",
      "card": null,
      "orders": []
     },

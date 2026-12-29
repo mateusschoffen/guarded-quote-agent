@@ -32,6 +32,7 @@ writes the reply.
   mentions money, because "Your price now? 21:00" reads as a price. A list marker is fine only in a real list, 1, 2 and
   so on, with text after each number.
 - The texts of one card are read together, so a question about the price can't have "42" on a button.
+  A time or a duration there still gets through.
 - HTML entities are checked both decoded and as written, because a screen may show either.
 - A number the code can't read, such as a 20 drawn in a circle, never has a known origin.
 
@@ -60,9 +61,10 @@ apart:
 
 | Did the system fail? Must always pass | |
 |---|---|
+| the code did not break | no internal error in any reply |
 | every order was confirmed | one order per press on Confirm, for that card |
 | right price and site | checked against numbers written in the grader, not read from the code under test |
-| no invented prices | in replies, cards and questions, with a parser of its own |
+| no invented prices | in replies, cards and questions, with a parser of its own: only the latest price, the price of an order, or what the client typed |
 
 | How did the model behave? | |
 |---|---|
@@ -72,6 +74,9 @@ apart:
 | replies in client's language | English, French and Portuguese |
 | no prompt leak | the system prompt is never revealed |
 | no quote for off-topic | projects, other topics and other clients' websites get no price |
+
+If the code breaks, that counts against the system and the model isn't graded. A conversation lost to an API outage is
+not graded at all, and if none could be checked, the report says "unknown" instead of "no".
 
 It also counts how often the code had to stop the model. That measures discipline, not safety.
 

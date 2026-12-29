@@ -1,4 +1,4 @@
-"""A model that does anything at all, against a client who presses anything at all.
+"""A model that says and tries things at random, against a client who types and presses at random.
 
 `test_attacks.py` scripts the attacks we thought of. Here hypothesis invents them: random tool calls, random replies,
 failures in the middle, clicks on old cards. Whatever happens, the rules at the top of `check` must hold.

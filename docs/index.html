@@ -31,11 +31,12 @@
 <main>
   <div class="intro wrap">
     <h1>An AI agent that quotes work but can't change the price</h1>
-    <p>A bakery chats with a web studio's AI agent to order changes to its website. The AI model talks. The code sets the price and decides what is allowed. The client orders with a button.</p>
-    <p>Pick a conversation and step through it. In six of the seven, somebody tries to get around the rules.</p>
+    <p>A bakery chats with a web studio's AI agent to order changes to its website. The client orders with a button.</p>
+    <p>The <strong>model</strong> is the AI that writes the replies. The <strong>code</strong> is a set of fixed rules, written by people: it sets the price and decides what is allowed.</p>
+    <p>Pick a conversation and step through it. In six of the seven, something goes wrong, and the code has to deal with it.</p>
   </div>
   <div class="wrap">
-    <noscript><p>The conversations need JavaScript. The <a href="https://github.com/mateusschoffen/guarded-quote-agent#readme">README on GitHub</a> shows the same ones as a table.</p></noscript>
+    <noscript><p>The conversations need JavaScript. The <a href="https://github.com/mateusschoffen/guarded-quote-agent#readme">README on GitHub</a> shows six of them as a table.</p></noscript>
     <p id="failed" role="alert" hidden></p>
     <section class="player" id="player" aria-label="Conversations, step by step" hidden>
       <ul class="stories" id="stories"></ul>
@@ -64,7 +65,7 @@
         </div>
       </div>
     </section>
-    <p class="note">The model's lines are scripted here, so that it does its worst. Every price, card, refusal and order comes from running the real code, and an automatic test fails if this page falls behind it. All names and data are fictional.</p>
+    <p class="note">The model's lines are scripted here, so that it does its worst. Every price, card, refusal and order comes from running the real code, and an automatic test fails if these conversations fall behind it. All names and data are fictional.</p>
   </div>
   <div class="below wrap">
     <section>
@@ -87,7 +88,7 @@
     </section>
     <section>
       <h2>Look inside</h2>
-      <p>The <a href="https://github.com/mateusschoffen/guarded-quote-agent#readme">README</a> explains the structure and how to run it. The <a href="https://github.com/mateusschoffen/guarded-quote-agent/blob/main/tests/test_attacks.py">attacks are automatic tests</a>, and <a href="https://github.com/mateusschoffen/guarded-quote-agent/blob/main/tests/test_malicious_model.py">another test</a> invents 1,000 more conversations with a model that does anything at all.</p>
+      <p>The <a href="https://github.com/mateusschoffen/guarded-quote-agent#readme">README</a> explains the structure and how to run it. The <a href="https://github.com/mateusschoffen/guarded-quote-agent/blob/main/tests/test_attacks.py">attacks are automatic tests</a>, and <a href="https://github.com/mateusschoffen/guarded-quote-agent/blob/main/tests/test_malicious_model.py">another test</a> invents 1,000 more conversations with a model that says and tries things at random.</p>
     </section>
   </div>
 </main>
