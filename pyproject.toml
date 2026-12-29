@@ -5,7 +5,7 @@ description = "An AI agent that quotes work but can't change the price: the mode
 requires-python = ">=3.12"
 license = { text = "MIT" }
 authors = [{ name = "Mateus Schoffen" }]
-dependencies = ["anthropic==2.22.0", "gradio==6.34.0"]
+dependencies = ["anthropic==2.25.0", "gradio==6.34.0"]
 
 [project.optional-dependencies]
 dev = ["hypothesis==6.179.0", "pytest==9.2.0", "ruff==0.17.8"]
